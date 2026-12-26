@@ -68,7 +68,15 @@ def source_config(data):
     for key in ("code_path", "time_path"):
         if result[key] and not PATH.fullmatch(result[key]):
             raise ValueError("Ungültiger Datenpfad")
+    if "learn_seconds" in data:
+        result["learn_seconds"] = learning_seconds(data["learn_seconds"])
     return result
+
+
+def learning_seconds(value):
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 600:
+        raise ValueError("Anlernzeit muss eine ganze Zahl zwischen 1 und 600 Sekunden sein")
+    return value
 
 
 def parse_packet(payload, config):
@@ -126,6 +134,14 @@ def device_config(data):
         "icon": icon,
         "image": image,
     }
+    if "duplicate_window" in data:
+        value = data["duplicate_window"]
+        if isinstance(value, bool):
+            raise ValueError("Dublettenfenster muss zwischen 0 und 10 Sekunden liegen")
+        value = float(value)
+        if not math.isfinite(value) or not 0 <= value <= 10:
+            raise ValueError("Dublettenfenster muss zwischen 0 und 10 Sekunden liegen")
+        result["duplicate_window"] = value
     if kind == "contact":
         opened, closed = code(data.get("open_code")), code(data.get("closed_code"))
         if opened == closed or set(result["codes"]) != {opened, closed}:
@@ -167,16 +183,16 @@ def receive_bindings(device):
 
 
 class ReceiverDedup:
-    """Same-code replicas from another receiver, within 0.5 seconds of reception."""
+    """Same-code replicas from another receiver, within the device's window."""
 
     def __init__(self):
         self.seen = {}
 
-    def duplicate(self, uid, packet, now):
+    def duplicate(self, uid, packet, now, window=0.5):
         key = (uid, packet["code"])
         binding = (packet["source_id"], packet["topic"])
         previous = self.seen.get(key)
-        if previous and previous[:2] != binding and 0 <= now - previous[2] < 0.5:
+        if previous and previous[:2] != binding and 0 <= now - previous[2] < window:
             return True
         self.seen[key] = (*binding, now)
         return False

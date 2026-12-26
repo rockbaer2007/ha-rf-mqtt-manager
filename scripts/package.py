@@ -31,7 +31,7 @@ stage=Path('/config/ugso_backups/rf_manager')/('stage-VERSION-'+datetime.now().s
 if target.exists():
     assert not target.is_symlink()
     prior_version=json.loads((target/'manifest.json').read_text())['version']
-    assert prior_version in ('0.1.0','0.1.1','0.1.2','0.1.3','0.1.4'), 'Unexpected installed version'
+    assert prior_version in ('0.1.0','0.1.1','0.1.2','0.1.3','0.1.4','0.1.5'), 'Unexpected installed version'
     backup=Path('/config/ugso_backups/rf_manager')/('before-VERSION-'+datetime.now().strftime('%Y%m%d-%H%M%S'))
     backup.parent.mkdir(parents=True,exist_ok=True)
     shutil.copytree(target,backup)

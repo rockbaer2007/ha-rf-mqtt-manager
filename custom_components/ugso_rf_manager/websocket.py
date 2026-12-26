@@ -1,6 +1,7 @@
 """Admin-only API. No MQTT publication or arbitrary paths/URLs."""
 
 import base64
+from math import ceil
 from time import monotonic
 from uuid import uuid4
 from paho.mqtt.client import topic_matches_sub
@@ -12,7 +13,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import DOMAIN, VERSION
-from .model import device_config, receive_bindings, source_config, text, validate_image
+from .model import device_config, learning_seconds, receive_bindings, source_config, text, validate_image
 
 
 @callback
@@ -54,6 +55,8 @@ async def execute(hass, manager, action, data):
             "version": VERSION,
             "sources": [{"id": e.entry_id, **dict(e.data),
                          "learning": manager.learn_until.get(e.entry_id, 0) > monotonic(),
+                         "learn_remaining": max(0, ceil(manager.learn_until.get(e.entry_id, 0) - monotonic())),
+                         "learn_manual": manager.learn_modes.get(e.entry_id) == "manual",
                          "stats": manager.stats.get(e.entry_id, {})} for e in manager.entries.values()],
             "devices": [{"id": uid, **d} for uid, d in manager.data["devices"].items()
                         if d["source_id"] in manager.entries],
@@ -64,9 +67,16 @@ async def execute(hass, manager, action, data):
         uid = data["source_id"]
         if uid not in manager.entries:
             raise ValueError("Quelle ist nicht geladen")
-        manager.learn_until[uid] = monotonic() + 60 if data.get("enabled", True) else 0
-        manager.recent.clear()
-        return {"seconds": 60 if data.get("enabled", True) else 0}
+        enabled, manual = data.get("enabled", True), data.get("manual", False)
+        if not isinstance(enabled, bool) or not isinstance(manual, bool):
+            raise ValueError("Anlernen und manueller Modus müssen ein/aus sein")
+        seconds = learning_seconds(600 if manual else data.get(
+            "duration_seconds", manager.entries[uid].data.get("learn_seconds", 60))) if enabled else 0
+        manager.learn_until[uid] = monotonic() + seconds if enabled else 0
+        manager.learn_modes[uid] = "manual" if enabled and manual else "timed"
+        if enabled:
+            manager.recent.clear()
+        return {"seconds": seconds, "manual": enabled and manual}
     if action == "source_save":
         source = source_config(data)
         uid = data.get("id")

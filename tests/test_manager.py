@@ -361,6 +361,37 @@ class MultiReceiverTests(unittest.IsolatedAsyncioTestCase):
             self.manager.receive("one",self.msg());self.manager.receive("two",self.msg())
         self.assertTrue(all(c.args[-1] for c in signals.call_args_list))
 
+    def test_configured_window_catches_delayed_bridge_replicas(self):
+        self.multi["duplicate_window"]=2.5
+        with patch.object(runtime,"monotonic",side_effect=[1.0,2.8,3.5]):
+            self.manager.receive("one",self.msg());self.manager.receive("two",self.msg());self.manager.receive("two",self.msg())
+        self.assertEqual([c.args[-1] for c in signals.call_args_list],[True,False,True])
+
+    def test_extended_window_keeps_same_receiver_events(self):
+        self.multi["duplicate_window"]=2.5
+        with patch.object(runtime,"monotonic",side_effect=[1.0,1.3]):
+            self.manager.receive("one",self.msg());self.manager.receive("one",self.msg())
+        self.assertEqual([c.args[-1] for c in signals.call_args_list],[True,True])
+
+    def test_zero_disables_cross_receiver_filter(self):
+        self.multi["duplicate_window"]=0
+        with patch.object(runtime,"monotonic",side_effect=[1.0,1.0]):
+            self.manager.receive("one",self.msg());self.manager.receive("two",self.msg())
+        self.assertEqual([c.args[-1] for c in signals.call_args_list],[True,True])
+
+    def test_window_validation_and_legacy_default(self):
+        self.assertNotIn("duplicate_window",device())
+        self.assertEqual(device(duplicate_window=2.5)["duplicate_window"],2.5)
+        for value in (True,-1,10.1,float("nan"),float("inf")):
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                device(duplicate_window=value)
+
+    def test_delayed_open_copy_after_close_with_extended_window(self):
+        self.manager.data["devices"]["a"]=device(**{**self.multi,"duplicate_window":2.5,"kind":"contact","codes":["001ABC","002ABC"],"open_code":"001ABC","closed_code":"002ABC"})
+        with patch.object(runtime,"monotonic",side_effect=[1.0,1.5,2.8]):
+            self.manager.receive("one",self.msg());self.manager.receive("one",self.msg("002ABC"));self.manager.receive("two",self.msg())
+        self.assertEqual([c.args[2]["code"] for c in signals.call_args_list],["001ABC","002ABC"])
+
     def test_unselected_source_and_wrong_topic_never_match(self):
         self.manager.entries["three"]=types.SimpleNamespace(data=SOURCE)
         self.manager.receive("three",self.msg());self.manager.receive("two",self.msg(topic="tele/other/RESULT"))
@@ -476,6 +507,52 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
         await websocket.command(self.hass,connection,{"id":1,"action":"state","data":{}})
         connection.send_result.assert_called_once()
         connection.send_error.assert_not_called()
+
+    async def test_learning_uses_saved_duration_and_expires(self):
+        self.manager.entries["one"].data={**SOURCE,"learn_seconds":120}
+        self.manager.entries["one"].entry_id="one"
+        with patch.object(websocket,"monotonic",return_value=10):
+            result=await websocket.execute(self.hass,self.manager,"learn",{"source_id":"one"})
+        self.assertEqual(result["seconds"],120)
+        with patch.object(websocket,"monotonic",return_value=129):
+            state=await websocket.execute(self.hass,self.manager,"state",{})
+        self.assertTrue(state["sources"][0]["learning"])
+        self.assertEqual(state["sources"][0]["learn_remaining"],1)
+        with patch.object(websocket,"monotonic",return_value=130):
+            state=await websocket.execute(self.hass,self.manager,"state",{})
+        self.assertFalse(state["sources"][0]["learning"])
+        self.assertEqual(state["sources"][0]["learn_remaining"],0)
+        with patch.object(runtime,"monotonic",return_value=130):
+            self.manager.receive("one",types.SimpleNamespace(topic=SOURCE["topic"],retain=False,payload='{"RfReceived":{"Data":"001ABC"}}'))
+        self.assertEqual(list(self.manager.recent),[])
+
+    async def test_manual_learning_is_capped_and_can_stop(self):
+        with patch.object(websocket,"monotonic",return_value=10):
+            result=await websocket.execute(self.hass,self.manager,"learn",{"source_id":"one","manual":True,"duration_seconds":9999})
+        self.assertEqual(result,{"seconds":600,"manual":True})
+        self.assertEqual(self.manager.learn_until["one"],610)
+        self.manager.entries["one"].entry_id="one"
+        with patch.object(websocket,"monotonic",return_value=610):
+            state=await websocket.execute(self.hass,self.manager,"state",{})
+        self.assertFalse(state["sources"][0]["learning"])
+        await websocket.execute(self.hass,self.manager,"learn",{"source_id":"one","enabled":False})
+        self.assertEqual(self.manager.learn_until["one"],0)
+
+    async def test_learning_input_validation_no_change_on_error(self):
+        for value in (0,601,True,1.5,"60"):
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                await websocket.execute(self.hass,self.manager,"learn",{"source_id":"one","duration_seconds":value})
+        self.assertEqual(self.manager.learn_until,{})
+        for data in ({"enabled":"yes"},{"manual":"yes"}):
+            with self.assertRaises(ValueError):
+                await websocket.execute(self.hass,self.manager,"learn",{"source_id":"one",**data})
+
+    async def test_source_duration_validation_keeps_legacy_config(self):
+        self.assertNotIn("learn_seconds",model.source_config(SOURCE))
+        self.assertEqual(model.source_config({**SOURCE,"learn_seconds":600})["learn_seconds"],600)
+        for value in (0,601,True,"60",1.5):
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                model.source_config({**SOURCE,"learn_seconds":value})
 
     async def test_upload_dedup_and_used_image_guard(self):
         data={"name":"one.png","data":ImageTests.picture()}

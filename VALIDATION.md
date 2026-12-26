@@ -1,5 +1,26 @@
 # Gemeinsame Erstprüfung
 
+## Veröffentlichung 0.1.6 – Zeitfenster und Anlerndauer
+
+- 62 Python-Tests und Node-Paneltests erfolgreich. Wertebereiche, alte Standardwerte,
+  ausgeschalteter Filter und unabhängige Entprellung derselben Quelle geprüft.
+- Native Prüfung auf HA Core 2026.12.3 nach Konfigurations-/SSL- und separater Programmsicherung.
+- Zwei eigene MQTT-Testquellen: eine Kopie mit gemessenen 1,867 Sekunden Abstand
+  wurde bei einem Fenster von 2,5 Sekunden gefiltert; nur ein eindeutiger
+  Tastendruck-Zeitstempel. Ein zusätzlicher Recorder-Eintrag desselben Zeitstempels
+  beim Neuladen ist eine Zustandswiederherstellung, kein zweiter Tastendruck.
+- Öffnen, Schließen und verspätete Öffnungskopie: Kontakt blieb geschlossen.
+  Ein früherer Test mit 2,825 Sekunden Abstand lag außerhalb des eingestellten
+  Fensters und wurde erwartungsgemäß als neue Betätigung behandelt.
+- Gespeicherte Test-Anlernzeit von zwei Sekunden endete nativ automatisch;
+  im Browser auf drei Sekunden geändert und anschließend korrekt angezeigt.
+- Manuelles Anlernen im Browser gestartet: Restzeit 600 Sekunden, anschließend
+  manuell gestoppt. Die vollständige 600-Sekunden-Grenze wurde mit kontrollierter
+  Uhr im Unit-Test geprüft, nicht durch einen zehnminütigen Live-Dauertest.
+- Alle acht vorhandenen Mehrquellengeräte ausdrücklich auf 2,5 Sekunden gesetzt.
+  Andere Einstellungen, Bilder und IDs erhalten. Eigene Testgeräte/-quellen entfernt;
+  beide realen Quellen am Ende ohne aktives Anlernen. Keine RF-Aussendungen.
+
 ## Veröffentlichung 0.1.5 – Mehrquellenempfang
 
 - 53 Python-Tests und Node-Paneltests erfolgreich; zusätzliche Empfänger nur nach ausdrücklicher Auswahl.

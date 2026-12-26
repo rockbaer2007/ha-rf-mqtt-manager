@@ -1,7 +1,7 @@
 """Constants for the RF manager."""
 
 DOMAIN = "ugso_rf_manager"
-VERSION = "0.1.5"
+VERSION = "0.1.6"
 PLATFORMS = ["binary_sensor", "event", "image"]
 SIGNAL_CONFIG = f"{DOMAIN}_config"
 SIGNAL_PACKET = f"{DOMAIN}_packet"

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.6
+
+- Per-device cross-receiver duplicate window, 0–10 seconds; legacy default 0.5 s, 0 disables it.
+- Saved per-source learning duration, 1–600 seconds; manual learning capped at 10 minutes.
+- Live remaining time and explicit stop; no permanent learning across restarts.
+- 62 Python tests and Node panel tests, including delayed replicas and automatic expiry.
+
 ## 0.1.5
 
 - Opt-in multi-source reception with explicit additional receiver/topic selection.

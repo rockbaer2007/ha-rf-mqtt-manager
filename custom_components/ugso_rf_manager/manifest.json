@@ -1,7 +1,7 @@
 {
   "domain": "ugso_rf_manager",
   "name": "UGSo RF MQTT Manager",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "config_flow": true,
   "documentation": "https://github.com/rockbaer2007/ha-rf-mqtt-manager",
   "issue_tracker": "https://github.com/rockbaer2007/ha-rf-mqtt-manager/issues",

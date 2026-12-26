@@ -25,6 +25,7 @@ class Manager:
         self.data = {"devices": {}, "images": {}}
         self.entries = {}
         self.learn_until = {}
+        self.learn_modes = {}
         self.recent = deque(maxlen=100)
         self.debounce = Debounce()
         self.receiver_dedup = ReceiverDedup()
@@ -56,7 +57,8 @@ class Manager:
             if ((source_id, msg.topic) not in receive_bindings(device)
                     or device["source_id"] not in self.entries or packet["code"] not in device["codes"]):
                 continue
-            duplicate = device.get("multi_source", False) and self.receiver_dedup.duplicate(uid, packet, now)
+            duplicate = device.get("multi_source", False) and self.receiver_dedup.duplicate(
+                uid, packet, now, device.get("duplicate_window", 0.5))
             if duplicate:
                 stats["duplicate_receipts"] = stats.get("duplicate_receipts", 0) + 1
                 if device.get("kind") == "contact":
@@ -113,5 +115,6 @@ async def async_unload_entry(hass, entry):
         manager = hass.data[DOMAIN]
         manager.entries.pop(entry.entry_id, None)
         manager.learn_until.pop(entry.entry_id, None)
+        manager.learn_modes.pop(entry.entry_id, None)
         return True
     return False
