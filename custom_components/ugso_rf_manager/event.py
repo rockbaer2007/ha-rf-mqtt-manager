@@ -7,7 +7,8 @@ from .entity import RFEntity, setup_entities
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    setup_entities(hass, entry, async_add_entities, RFPress)
+    setup_entities(hass, entry, async_add_entities, RFPress,
+                   predicate=lambda config: config.get("kind", "button") != "contact")
 
 
 class RFPress(RFEntity, EventEntity):

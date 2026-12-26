@@ -94,12 +94,16 @@ async def execute(hass, manager, action, data):
             raise ValueError("Gerät nicht gefunden")
         if data.get("id") and manager.data["devices"][uid]["source_id"] != device["source_id"]:
             raise ValueError("Quelle eines vorhandenen Geräts nicht verschieben; neues Gerät anlegen")
+        if data.get("id") and manager.data["devices"][uid].get("kind", "button") != device.get("kind", "button"):
+            raise ValueError("Geräteart nicht ändern; zusätzlichen Kontakt anlegen, bestehende IDs erhalten")
         if not data.get("id") and len(manager.data["devices"]) >= 256:
             raise ValueError("Maximal 256 Geräte")
         if device["image"] and device["image"] not in manager.data["images"]:
             raise ValueError("Bild nicht gefunden")
         for key, other in manager.data["devices"].items():
-            if key != uid and other["source_id"] == device["source_id"] and other["topic"] == device["topic"] and set(other["codes"]) & set(device["codes"]):
+            if (key != uid and other["source_id"] == device["source_id"] and other["topic"] == device["topic"]
+                    and other.get("kind", "button") == device.get("kind", "button")
+                    and set(other["codes"]) & set(device["codes"])):
                 raise ValueError("Dieser Code ist in dieser Quelle und diesem Topic bereits zugeordnet")
         previous = manager.data["devices"].get(uid)
         manager.data["devices"][uid] = device
@@ -128,7 +132,7 @@ async def execute(hass, manager, action, data):
         manager.debounce.seen.pop(uid, None)
         registry = er.async_get(hass)
         for entry in er.async_entries_for_config_entry(registry, device["source_id"]):
-            if entry.platform == DOMAIN and entry.unique_id in {f"{uid}_{s}" for s in ("pulse", "press", "image", "motion")}:
+            if entry.platform == DOMAIN and entry.unique_id in {f"{uid}_{s}" for s in ("pulse", "press", "image", "motion", "contact")}:
                 registry.async_remove(entry.entity_id)
         devices = dr.async_get(hass)
         if registered := devices.async_get_device_by_identifier((DOMAIN, uid), device["source_id"]):

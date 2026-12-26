@@ -1,5 +1,28 @@
 # Gemeinsame Erstprüfung
 
+## Veröffentlichung 0.1.4 – Anlernen und Öffnungskontakte
+
+- 44 Python-Tests sowie zusätzliche Node-Tests für die Anlernauswahl erfolgreich.
+- Native Prüfung auf dem freigegebenen System, HA Core 2026.12.3, nach vorheriger
+  Konfigurations-/SSL-Sicherung und separater Sicherung des Programmordners.
+- Checkboxen und „Auswahl übernehmen“ direkt im Browser getestet: Wiederholungen
+  desselben Codes ergeben eine Zeile, beide Auswahlen bleiben bei Aktualisierung erhalten.
+- Im Dialog Offen/Geschlossen ausdrücklich vertauscht: Gegenfeld passt sich an,
+  Türtyp ausgewählt, Kontakt gespeichert und nativ angelegt. Bis zum ersten Empfang unbekannt.
+- Eigene isolierte MQTT-Quelle: offen blieb über 18 Sekunden ohne Timer aktiv;
+  danach durch den anderen Code geschlossen. Gleicher Senderzeitstempel erlaubt.
+- Quelleneintrag neu geladen: derselbe Kontakt behielt Zustand und Entitäts-ID;
+  gespeicherte Retained-Pakete beim Wiederabonnieren ignoriert.
+- Wechsel Tür → Fenster behielt den Zustand; Vertauschen der Codezuordnung setzte
+  ihn auf unbekannt. Die ID blieb in beiden Fällen erhalten.
+- Eine Kontakt-Binärsensor-Entität und eine native Bildfunktion, keine zusätzlichen
+  Impuls-/Tastendruck-Entitäten für den Kontakt. Kein Bild gewählt: Bildfunktion nicht verfügbar.
+- Nach erfolgreicher API-Verbindung wird eine alte Verbindungswarnung in der Oberfläche
+  zurückgenommen; andere Fehlermeldungen bleiben erhalten. Regressionstest ergänzt.
+- Nur eigene temporäre Quelle, Kontakt und Retained-Testnachricht bereinigt.
+  Keine RF-Aussendungen, keine Geräteschaltungen, keine Publikation auf Bridge-Topics.
+- Keine RF-Fehler im verfügbaren HA-Systemprotokoll.
+
 ## Lokal
 
 - 31 deterministische Tests erfolgreich: Parser und Datenpfade, führende Nullen,

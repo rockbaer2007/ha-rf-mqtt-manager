@@ -62,10 +62,20 @@ class Entity:
     async def async_will_remove_from_hass(self):
         pass
 
+    async def async_added_to_hass(self):
+        pass
+
+    def async_on_remove(self, callback):
+        pass
+
 
 module("homeassistant.helpers.entity", Entity=Entity, DeviceInfo=lambda **kw: kw)
 module("homeassistant.components.binary_sensor", BinarySensorEntity=type("Binary", (Entity,), {}),
-       BinarySensorDeviceClass=types.SimpleNamespace(MOTION="motion"))
+       BinarySensorDeviceClass=types.SimpleNamespace(MOTION="motion", DOOR="door", WINDOW="window"))
+class RestoreEntity(Entity):
+    async def async_get_last_state(self):
+        return getattr(self, "last_state", None)
+module("homeassistant.helpers.restore_state", RestoreEntity=RestoreEntity)
 timers = []
 
 
@@ -316,6 +326,70 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(added.call_args.args[0][0]._attr_unique_id,"a_motion")
 
 
+class ContactTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        timers.clear()
+        self.manager=runtime.Manager(MagicMock())
+        self.config=device(kind="contact",codes=["001abc","002abc"],open_code="001abc",closed_code="002abc")
+        self.manager.data["devices"]["contact"]=self.config
+        self.contact=binary.RFContact(self.manager,"contact")
+        self.contact.hass=self.manager.hass
+
+    def test_strict_code_assignment(self):
+        for extra in ({"closed_code":"001abc"},{"codes":["001abc"]},{"open_code":"003abc"},
+                      {"contact_class":"motion"},{"motion_enabled":True},{"kind":"unknown"}):
+            with self.subTest(extra=extra),self.assertRaises(ValueError):
+                device(**{**self.config,**extra})
+
+    def test_state_is_unknown_then_latched_without_timer(self):
+        self.assertIsNone(self.contact._attr_is_on)
+        self.contact.packet({"code":"001ABC"},True)
+        self.assertTrue(self.contact._attr_is_on)
+        self.contact.packet({"code":"002ABC"},False)
+        self.assertFalse(self.contact._attr_is_on)
+        self.contact.packet({"code":"other"},True)
+        self.assertFalse(self.contact._attr_is_on)
+        self.assertEqual(timers,[])
+
+    async def test_restore_with_identical_mapping(self):
+        self.contact.last_state=types.SimpleNamespace(state="on",attributes=self.contact.extra_state_attributes)
+        await self.contact.async_added_to_hass()
+        self.assertTrue(self.contact._attr_is_on)
+
+    async def test_changed_mapping_does_not_restore_stale_state(self):
+        self.contact.last_state=types.SimpleNamespace(state="off",attributes={"rf_contact_signature":"old"})
+        await self.contact.async_added_to_hass()
+        self.assertIsNone(self.contact._attr_is_on)
+
+    def test_edit_mapping_invalidates_state_but_not_id(self):
+        self.contact.packet({"code":"001ABC"},True)
+        self.config["open_code"],self.config["closed_code"]=self.config["closed_code"],self.config["open_code"]
+        self.contact.config_changed()
+        self.assertIsNone(self.contact._attr_is_on)
+        self.assertEqual(self.contact._attr_unique_id,"contact_contact")
+
+    def test_metadata_edit_preserves_known_state(self):
+        self.contact.packet({"code":"001ABC"},True)
+        self.config["name"]="New name"
+        self.contact.config_changed()
+        self.assertTrue(self.contact._attr_is_on)
+
+    def test_native_contact_classes(self):
+        self.assertEqual(self.contact.device_class,"window")
+        self.config["contact_class"]="door"
+        self.assertEqual(self.contact.device_class,"door")
+
+    async def test_platform_filters_existing_button_and_contact(self):
+        self.manager.data["devices"]["button"]=device()
+        hass=MagicMock();hass.data={const.DOMAIN:self.manager}
+        entry=MagicMock();entry.entry_id="one";added=MagicMock()
+        await binary.async_setup_entry(hass,entry,added)
+        ids=[call.args[0][0]._attr_unique_id for call in added.call_args_list]
+        self.assertEqual(set(ids),{"button_pulse","contact_contact"})
+        added.reset_mock();await event.async_setup_entry(hass,entry,added)
+        self.assertEqual(added.call_args.args[0][0]._attr_unique_id,"button_press")
+
+
 class WebSocketTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.hass=MagicMock()
@@ -368,6 +442,18 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(OSError):
             await websocket.execute(self.hass,self.manager,"device_save",device())
         self.assertEqual(self.manager.data["devices"],{})
+
+    async def test_contact_keeps_existing_buttons_and_rejects_second_contact(self):
+        self.manager.data["devices"]["existing"]=device()
+        before=dict(self.manager.data["devices"]["existing"])
+        contact=device(kind="contact",codes=["001abc","002abc"],open_code="001abc",closed_code="002abc")
+        result=await websocket.execute(self.hass,self.manager,"device_save",contact)
+        self.assertEqual(self.manager.data["devices"]["existing"],before)
+        self.assertNotEqual(result["id"],"existing")
+        with self.assertRaises(ValueError):
+            await websocket.execute(self.hass,self.manager,"device_save",contact)
+        with self.assertRaises(ValueError):
+            await websocket.execute(self.hass,self.manager,"device_save",{**contact,"id":"existing"})
 
     async def test_state_does_not_expose_image_bytes(self):
         await websocket.execute(self.hass,self.manager,"image_upload",{"name":"a.png","data":ImageTests.picture()})

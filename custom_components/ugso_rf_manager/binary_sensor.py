@@ -3,14 +3,72 @@
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.core import callback
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.restore_state import RestoreEntity
+from hashlib import sha256
+import json
 
 from .entity import RFEntity, setup_entities
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    setup_entities(hass, entry, async_add_entities, RFImpulse)
+    setup_entities(hass, entry, async_add_entities, RFImpulse,
+                   predicate=lambda config: config.get("kind", "button") != "contact")
     setup_entities(hass, entry, async_add_entities, RFMotion,
-                   predicate=lambda config: config.get("motion_enabled", False))
+                   predicate=lambda config: config.get("kind", "button") != "contact" and config.get("motion_enabled", False))
+    setup_entities(hass, entry, async_add_entities, RFContact,
+                   predicate=lambda config: config.get("kind") == "contact")
+
+
+class RFContact(RFEntity, BinarySensorEntity, RestoreEntity):
+    """Latched contact: no timer; restore only when the code mapping is unchanged."""
+
+    def __init__(self, manager, uid):
+        super().__init__(manager, uid, "contact", "Kontakt")
+        self._attr_is_on = None
+        self._received = False
+        self._signature = self.mapping_signature()
+
+    def mapping_signature(self):
+        values = [self.config.get(k) for k in ("source_id", "topic", "open_code", "closed_code")]
+        return sha256(json.dumps(values).encode()).hexdigest()
+
+    @property
+    def device_class(self):
+        return BinarySensorDeviceClass.DOOR if self.config.get("contact_class") == "door" else BinarySensorDeviceClass.WINDOW
+
+    @property
+    def icon(self):
+        return "mdi:door" if self.config.get("contact_class") == "door" else "mdi:window-closed"
+
+    @property
+    def extra_state_attributes(self):
+        return {"rf_contact_signature": self._signature}
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        previous = await self.async_get_last_state()
+        if not self._received and previous and previous.state in ("on", "off"):
+            if previous.attributes.get("rf_contact_signature") == self._signature:
+                self._attr_is_on = previous.state == "on"
+
+    @callback
+    def config_changed(self):
+        signature = self.mapping_signature()
+        if signature != self._signature:
+            self._signature = signature
+            self._attr_is_on = None
+        if self.config:
+            self.async_write_ha_state()
+
+    @callback
+    def packet(self, packet, accepted):
+        received = packet.get("code")
+        if received not in (self.config.get("open_code"), self.config.get("closed_code")):
+            return
+        self._received = True
+        self._signature = self.mapping_signature()
+        self._attr_is_on = received == self.config["open_code"]
+        self.async_write_ha_state()
 
 
 class RFImpulse(RFEntity, BinarySensorEntity):

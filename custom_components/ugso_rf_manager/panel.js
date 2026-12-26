@@ -5,6 +5,7 @@ class UGSORFManager extends HTMLElement {
     this.attachShadow({mode: 'open'});
     this.images = new Map();
     this.refreshing = false;
+    this.selectedCodes = new Map();
   }
   set hass(value) {
     this._hass = value;
@@ -23,7 +24,7 @@ class UGSORFManager extends HTMLElement {
     </style><main><header><h1>RF MQTT Manager</h1><div class="actions"><button id="refresh">Neu laden</button><button id="new-source">Quelle hinzufügen</button></div></header>
     <div id="notice" role="status" aria-live="polite"></div>
     <section><h2>MQTT-Quellen</h2><p class="muted">Nur Empfang. Jede Quelle hat ihr eigenes Topic und ihre Datenpfade. Gleiche Codes bleiben nach Quelle und Geräte-Topic getrennt.</p><div id="sources" class="grid"></div></section>
-    <section><h2>Geräte</h2><div class="actions"><button id="new-device">Gerät anlegen</button></div><p class="muted">Pro Gerät: Impuls, Tastendruck-Ereignis, Gerätebild und optional ein Bewegungs-Binärsensor für Automationen. Neue Funkmeldungen verlängern Impuls und Bewegung jeweils unabhängig.</p><div id="devices" class="grid"></div></section>
+    <section><h2>Geräte</h2><div class="actions"><button id="new-device">Gerät anlegen</button></div><p class="muted">Taster: Impuls, Tastendruck-Ereignis, Gerätebild und optional Bewegung. Öffnungskontakte: ein gemeinsamer Tür-/Fenster-Binärsensor ohne Rücksetztimer und die Bildfunktion. Vorhandene Geräte bleiben erhalten.</p><div id="devices" class="grid"></div></section>
     <section><h2>Anlernen</h2><p class="muted">Bei einer Quelle „60 s anlernen“ wählen und dann den Sender betätigen. Es werden nur Code, Topic und Zeit vorübergehend angezeigt. Retained-Nachrichten werden ignoriert.</p><div id="recent" class="scroll"></div></section>
     <section><h2>Bildergalerie</h2><p class="muted">Vorhandene Bilder wiederverwenden. Identische Dateien werden anhand ihres Inhalts erkannt. PNG, JPEG oder WebP, höchstens 2 MB. Keine externen Bildabrufe.</p><label>Neues Bild hochladen<input id="upload" type="file" accept="image/png,image/jpeg,image/webp"></label><p id="gallery-count"></p><div id="gallery" class="gallery"></div></section>
     <p id="version" class="muted"></p><dialog id="dialog"></dialog></main>`;
@@ -38,8 +39,9 @@ class UGSORFManager extends HTMLElement {
   button(text, fn) { const b=this.el('button',text); b.type='button'; b.onclick=()=>this.run(fn); return b; }
   notice(message,error=false){const e=this.shadowRoot.querySelector('#notice');if(e){e.textContent=message;e.className=error?'error':'';}}
   async run(fn){try{await fn();}catch(e){this.notice(e.message||String(e),true);}}
-  async reload(){this.state=await this.call('state');this.render();this.renderRecent();}
-  async poll(){if(this.refreshing||!this.isConnected||document.hidden)return;this.refreshing=true;try{const s=await this.call('state');this.state={...this.state,recent:s.recent,sources:s.sources};this.renderRecent();}catch(e){this.notice('Verbindung unterbrochen; erneuter Versuch folgt.',true);}finally{this.refreshing=false;}}
+  connectionRestored(){const notice=this.shadowRoot.querySelector('#notice');if(notice?.textContent==='Verbindung unterbrochen; erneuter Versuch folgt.')this.notice('Verbindung wiederhergestellt.');}
+  async reload(){this.state=await this.call('state');this.render();this.renderRecent();this.connectionRestored();}
+  async poll(){if(this.refreshing||!this.isConnected||document.hidden)return;this.refreshing=true;try{const s=await this.call('state');this.state={...this.state,recent:s.recent,sources:s.sources};this.renderRecent();this.connectionRestored();}catch(e){this.notice('Verbindung unterbrochen; erneuter Versuch folgt.',true);}finally{this.refreshing=false;}}
   async picture(uid,img){if(!uid)return;try{let image=this.images.get(uid);if(!image){image=await this.call('image_get',{id:uid});this.images.set(uid,image);}img.src=`data:${image.mime};base64,${image.data}`;}catch(e){img.alt='Bild nicht verfügbar';}}
   render(){
     const root=this.shadowRoot;
@@ -48,17 +50,65 @@ class UGSORFManager extends HTMLElement {
     for(const s of this.state.sources){const c=this.el('div',undefined,'card');c.append(this.el('h3',s.name),this.el('p',s.topic),this.el('p',`Code: ${s.code_path} · Zeit: ${s.time_path||'Empfangszeit'}`,'muted'));const a=this.el('div',undefined,'actions');a.append(this.button('Bearbeiten',()=>this.sourceForm(s)),this.button('60 s anlernen',async()=>{await this.call('learn',{source_id:s.id});await this.reload();this.notice(`${s.name}: Anlernen für 60 Sekunden aktiv.`);}),this.button('Anlernen stoppen',async()=>{await this.call('learn',{source_id:s.id,enabled:false});await this.reload();}));c.append(a);sources.append(c);}
     if(!this.state.sources.length)sources.append(this.el('p','Noch keine Quelle. Über „Quelle hinzufügen“ eine MQTT-Bridge anlegen.'));
     const devices=root.querySelector('#devices');devices.replaceChildren();
-    for(const d of this.state.devices){const c=this.el('div',undefined,'card');if(d.image){const img=this.el('img',undefined,'pic');img.alt=d.name;c.append(img);this.picture(d.image,img);}c.append(this.el('h3',d.name),this.el('p',`${this.state.sources.find(s=>s.id===d.source_id)?.name||'Quelle'} · ${d.topic}`,'muted'),this.el('p',`Codes: ${d.codes.join(', ')}`),this.el('p',`Impuls ${d.pulse} s · Entprellung ${d.debounce} s`,'muted'),this.el('p',d.motion_enabled?`Bewegung: ${d.motion_duration??10} s nach letzter Meldung`:'Bewegungserkennung ausgeschaltet','muted'));const a=this.el('div',undefined,'actions');a.append(this.button('Bearbeiten',()=>this.deviceForm(d)),this.button('Entfernen',async()=>{if(!confirm(`„${d.name}“ mit seinen Entitäten entfernen? Vorhandene Automationen vorher prüfen.`))return;await this.call('device_delete',{id:d.id,confirm:true});await this.reload();}));c.append(a);devices.append(c);}
+    for(const d of this.state.devices){const c=this.el('div',undefined,'card');if(d.image){const img=this.el('img',undefined,'pic');img.alt=d.name;c.append(img);this.picture(d.image,img);}c.append(this.el('h3',d.name),this.el('p',`${this.state.sources.find(s=>s.id===d.source_id)?.name||'Quelle'} · ${d.topic}`,'muted'),this.el('p',`Codes: ${d.codes.join(', ')}`),this.el('p',d.kind==='contact'?`Offen: ${d.open_code} · Geschlossen: ${d.closed_code}`:`Impuls ${d.pulse} s · Entprellung ${d.debounce} s`,'muted'),this.el('p',d.kind==='contact'?`${d.contact_class==='door'?'Tür':'Fenster'} · Zustand bleibt erhalten, kein Rücksetztimer`:(d.motion_enabled?`Bewegung: ${d.motion_duration??10} s nach letzter Meldung`:'Bewegungserkennung ausgeschaltet'),'muted'));const a=this.el('div',undefined,'actions');a.append(this.button('Bearbeiten',()=>this.deviceForm(d)),this.button('Entfernen',async()=>{if(!confirm(`„${d.name}“ mit seinen Entitäten entfernen? Vorhandene Automationen vorher prüfen.`))return;await this.call('device_delete',{id:d.id,confirm:true});await this.reload();}));c.append(a);devices.append(c);}
     const gallery=root.querySelector('#gallery');gallery.replaceChildren();root.querySelector('#gallery-count').textContent=`${this.state.images.length} gespeicherte Bilder`;
     for(const image of this.state.images){const c=this.el('div',undefined,'card');const img=this.el('img',undefined,'thumb');img.alt=image.name;c.append(img,this.el('p',image.name),this.el('small',image.used_by.length?`Verwendet von: ${image.used_by.join(', ')}`:'Nicht verwendet'));const remove=this.button('Bild löschen',async()=>{if(!confirm(`Unverwendetes Bild „${image.name}“ löschen?`))return;await this.call('image_delete',{id:image.id,confirm:true});this.images.delete(image.id);await this.reload();});remove.disabled=!!image.used_by.length;c.append(remove);gallery.append(c);this.picture(image.id,img);}
   }
-  renderRecent(){const target=this.shadowRoot.querySelector('#recent');if(!target)return;target.replaceChildren();const active=this.state.sources.filter(s=>s.learning);target.append(this.el('p',active.length?`Anlernen aktiv: ${active.map(s=>s.name).join(', ')}`:'Anlernen ist ausgeschaltet.','muted'));const table=this.el('table');const head=this.el('tr');for(const name of ['Quelle / Topic','Code','Empfangszeit',''])head.append(this.el('th',name));table.append(head);for(const p of this.state.recent.slice(0,30)){const tr=this.el('tr');tr.append(this.el('td',`${this.state.sources.find(s=>s.id===p.source_id)?.name||p.source_id}\n${p.topic}`),this.el('td',p.code),this.el('td',new Date(p.received_at).toLocaleTimeString()));const td=this.el('td');td.append(this.button('Übernehmen',()=>this.deviceForm({source_id:p.source_id,topic:p.topic,codes:[p.code]})));tr.append(td);table.append(tr);}target.append(table);}
+  packetKey(packet){return JSON.stringify([packet.source_id,packet.topic,packet.code]);}
+  selectedPackets(){return [...this.selectedCodes.values()];}
+  takeSelection(){
+    const packets=this.selectedPackets();
+    if(packets.length===1){const p=packets[0];this.deviceForm({source_id:p.source_id,topic:p.topic,codes:[p.code]});return;}
+    if(packets.length!==2)throw Error('Einen Code oder genau zwei verschiedene Codes auswählen.');
+    const [a,b]=packets;
+    if(a.source_id!==b.source_id||a.topic!==b.topic)throw Error('Offen und geschlossen müssen zur selben Quelle und demselben Topic gehören.');
+    this.contactForm({kind:'contact',source_id:a.source_id,topic:a.topic,codes:[a.code,b.code]});
+  }
+  renderRecent(){
+    const target=this.shadowRoot.querySelector('#recent');if(!target)return;target.replaceChildren();
+    const unique=new Map();for(const p of this.state.recent){const key=this.packetKey(p);if(!unique.has(key))unique.set(key,p);}
+    for(const key of this.selectedCodes.keys())if(!unique.has(key))this.selectedCodes.delete(key);
+    const active=this.state.sources.filter(s=>s.learning);
+    target.append(this.el('p',active.length?`Anlernen aktiv: ${active.map(s=>s.name).join(', ')}`:'Anlernen ist ausgeschaltet.','muted'));
+    const actions=this.el('div',undefined,'actions');
+    const take=this.button(`Auswahl übernehmen (${this.selectedCodes.size})`,()=>this.takeSelection());take.disabled=this.selectedCodes.size<1||this.selectedCodes.size>2;
+    actions.append(take,this.button('Auswahl aufheben',()=>{this.selectedCodes.clear();this.renderRecent();}));target.append(actions);
+    target.append(this.el('p','Ein Code: Taster. Zwei verschiedene Codes derselben Quelle und desselben Topics: Offen/Geschlossen zuordnen. Wiederholungen werden je Code zusammengefasst.','muted'));
+    const table=this.el('table');const head=this.el('tr');for(const name of ['Auswahl','Quelle / Topic','Code','Empfangszeit',''])head.append(this.el('th',name));table.append(head);
+    for(const [key,p] of [...unique].slice(0,30)){
+      const tr=this.el('tr');const select=this.el('td');const checkbox=this.el('input');checkbox.type='checkbox';checkbox.style.width='auto';checkbox.checked=this.selectedCodes.has(key);checkbox.setAttribute('aria-label',`Code ${p.code} auswählen`);
+      checkbox.onchange=()=>{if(checkbox.checked)this.selectedCodes.set(key,p);else this.selectedCodes.delete(key);this.renderRecent();};select.append(checkbox);
+      tr.append(select,this.el('td',`${this.state.sources.find(s=>s.id===p.source_id)?.name||p.source_id}\n${p.topic}`),this.el('td',p.code),this.el('td',new Date(p.received_at).toLocaleTimeString()));
+      const td=this.el('td');td.append(this.button('Übernehmen',()=>this.deviceForm({source_id:p.source_id,topic:p.topic,codes:[p.code]})));tr.append(td);table.append(tr);
+    }
+    target.append(table);
+  }
+  contactForm(device={}){
+    const codes=[...new Set(device.codes||[])];if(codes.length!==2)throw Error('Genau zwei verschiedene Codes auswählen.');
+    const {dialog,form}=this.form(device.id?'Öffnungskontakt bearbeiten':'Offen/Geschlossen zuordnen');
+    const name=this.field(form,'Kontaktname',device.name||'');name.required=true;
+    form.append(this.el('p',`${this.state.sources.find(s=>s.id===device.source_id)?.name||'Quelle'} · ${device.topic}`,'muted'));
+    const options=codes.map(c=>[c,c]);
+    const opened=this.select(form,'Code für OFFEN',options,device.open_code||codes[0]);
+    const closed=this.select(form,'Code für GESCHLOSSEN',options,device.closed_code||codes[1]);
+    opened.onchange=()=>{closed.value=codes.find(c=>c!==opened.value);};closed.onchange=()=>{opened.value=codes.find(c=>c!==closed.value);};
+    const contactClass=this.select(form,'Kontaktart',[['window','Fenster'],['door','Tür']],device.contact_class||'window');
+    const image=this.select(form,'Gerätebild',[['','Ohne Bild'],...this.state.images.map(i=>[i.id,i.name])],device.image||'');
+    form.append(this.el('p','Ein gemeinsamer Kontakt: offen bleibt offen, geschlossen bleibt geschlossen. Kein Rücksetztimer. Bis zur ersten Meldung ist der Zustand unbekannt. Nach Neustart wird der letzte bekannte Zustand wiederhergestellt; eine zwischenzeitliche Funkmeldung kann nicht nachträglich erkannt werden.','muted'));
+    form.append(this.el('p','Vorhandene Einzelgeräte und Entitäts-IDs bleiben erhalten. Sie werden weder gelöscht noch umgestellt. Die neue Kontaktentität ist zusätzlich.','muted'));
+    this.controls(form,dialog,async()=>{
+      if(opened.value===closed.value)throw Error('Offen und geschlossen benötigen verschiedene Codes.');
+      await this.call('device_save',{...(device.id?{id:device.id}:{}),kind:'contact',name:name.value,source_id:device.source_id,topic:device.topic,codes,open_code:opened.value,closed_code:closed.value,contact_class:contactClass.value,image:image.value});
+      this.selectedCodes.clear();
+    });dialog.showModal();
+  }
   form(title){const dialog=this.shadowRoot.querySelector('#dialog');dialog.replaceChildren(this.el('h2',title));const form=this.el('form');dialog.append(form);return{dialog,form};}
   field(form,label,value,type='text'){const l=this.el('label',label);const input=this.el('input');input.type=type;input.value=value??'';l.append(input);form.append(l);return input;}
   select(form,label,options,value){const l=this.el('label',label);const s=this.el('select');for(const [v,t] of options){const o=this.el('option',t);o.value=v;s.append(o);}s.value=value??options[0]?.[0]??'';l.append(s);form.append(l);return s;}
   controls(form,dialog,save){const a=this.el('div',undefined,'actions');const submit=this.el('button','Speichern');submit.type='submit';a.append(submit,this.button('Abbrechen',()=>dialog.close()));form.append(a);form.onsubmit=e=>{e.preventDefault();this.run(async()=>{submit.disabled=true;try{await save();dialog.close();await this.reload();this.notice('Gespeichert.');}finally{submit.disabled=false;}});};}
   sourceForm(source={}){const {dialog,form}=this.form(source.id?'MQTT-Quelle bearbeiten':'MQTT-Quelle hinzufügen');const name=this.field(form,'Name',source.name||'Funkquelle');const topic=this.field(form,'MQTT-Topic',source.topic||'tele/TasmotaBridge_433_2/RESULT');const path=this.field(form,'Code-Datenpfad',source.code_path||'RfReceived.Data');const time=this.field(form,'Zeit-Datenpfad (optional)',source.time_path??'Time');form.append(this.el('p','Mehrere Quellen sind möglich. + und # nur als MQTT-Platzhalter verwenden. Nach einer Topic-Änderung Geräte-Topics ebenfalls prüfen.','muted'));this.controls(form,dialog,()=>this.call('source_save',{...(source.id?{id:source.id}:{}),name:name.value,topic:topic.value,code_path:path.value,time_path:time.value}));dialog.showModal();}
   deviceForm(device={}){
+    if(device.kind==='contact'){this.contactForm(device);return;}
     if(!this.state.sources.length){this.notice('Zuerst eine Quelle anlegen.',true);return;}
     const {dialog,form}=this.form(device.id?'Funkgerät bearbeiten':'Funkgerät anlernen');
     const name=this.field(form,'Gerätename',device.name||'');

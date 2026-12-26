@@ -90,6 +90,9 @@ def parse_packet(payload, config):
 
 
 def device_config(data):
+    kind = data.get("kind", "button")
+    if kind not in ("button", "contact"):
+        raise ValueError("Unbekannte Geräteart")
     codes = data.get("codes", [])
     if not isinstance(codes, list) or not 1 <= len(codes) <= 16:
         raise ValueError("Ein bis 16 Codes angeben")
@@ -111,7 +114,7 @@ def device_config(data):
     image = str(data.get("image", ""))
     if image and not IMAGE_ID.fullmatch(image):
         raise ValueError("Ungültige Bildreferenz")
-    return {
+    result = {
         "name": text(data.get("name")),
         "source_id": text(data.get("source_id")),
         "topic": validate_topic(data.get("topic"), wildcard=False),
@@ -123,6 +126,17 @@ def device_config(data):
         "icon": icon,
         "image": image,
     }
+    if kind == "contact":
+        opened, closed = code(data.get("open_code")), code(data.get("closed_code"))
+        if opened == closed or set(result["codes"]) != {opened, closed}:
+            raise ValueError("Zwei verschiedene Codes eindeutig offen/geschlossen zuordnen")
+        contact_class = data.get("contact_class", "window")
+        if contact_class not in ("door", "window"):
+            raise ValueError("Kontaktart muss Tür oder Fenster sein")
+        if motion_enabled:
+            raise ValueError("Öffnungskontakte verwenden keinen Bewegungs-Timer")
+        result.update(kind=kind, open_code=opened, closed_code=closed, contact_class=contact_class)
+    return result
 
 
 def validate_image(encoded):
