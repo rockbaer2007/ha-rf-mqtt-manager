@@ -15,7 +15,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, PLATFORMS, SIGNAL_CONFIG, SIGNAL_PACKET, VERSION
-from .model import Debounce, parse_packet
+from .model import Debounce, ReceiverDedup, parse_packet, receive_bindings
 
 
 class Manager:
@@ -27,6 +27,7 @@ class Manager:
         self.learn_until = {}
         self.recent = deque(maxlen=100)
         self.debounce = Debounce()
+        self.receiver_dedup = ReceiverDedup()
         self.lock = asyncio.Lock()
         self.stats = {}
 
@@ -52,10 +53,15 @@ class Manager:
         if self.learn_until.get(source_id, 0) > now:
             self.recent.appendleft(packet)
         for uid, device in self.data["devices"].items():
-            if (device["source_id"] != source_id or device["topic"] != msg.topic
-                    or packet["code"] not in device["codes"]):
+            if ((source_id, msg.topic) not in receive_bindings(device)
+                    or device["source_id"] not in self.entries or packet["code"] not in device["codes"]):
                 continue
-            accepted = self.debounce.accept(uid, now, device["debounce"])
+            duplicate = device.get("multi_source", False) and self.receiver_dedup.duplicate(uid, packet, now)
+            if duplicate:
+                stats["duplicate_receipts"] = stats.get("duplicate_receipts", 0) + 1
+                if device.get("kind") == "contact":
+                    continue
+            accepted = not duplicate and self.debounce.accept(uid, now, device["debounce"])
             async_dispatcher_send(self.hass, f"{SIGNAL_PACKET}_{uid}", packet, accepted)
 
 

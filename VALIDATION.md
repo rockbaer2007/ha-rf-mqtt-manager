@@ -1,5 +1,20 @@
 # Gemeinsame Erstprüfung
 
+## Veröffentlichung 0.1.5 – Mehrquellenempfang
+
+- 53 Python-Tests und Node-Paneltests erfolgreich; zusätzliche Empfänger nur nach ausdrücklicher Auswahl.
+- Native Prüfung auf HA Core 2026.12.3 nach Konfigurations-/SSL- und Programmsicherung.
+- Zwei isolierte MQTT-Quellen am selben Testgerät: Empfang über beide Quellen bestätigt.
+- Gleichzeitiger gleicher Code auf beiden Testtopics: zweiter Empfang als Dublette gezählt,
+  kein zweites Tastendruck-Ereignis. Gleiche Quelle bleibt bei Entprellung 0 unabhängig.
+- Testkontakt über den zweiten Empfänger geöffnet und über den ersten geschlossen.
+  Zustand und ID blieben beim Neuladen des primären Quelleneintrags erhalten.
+- Auswahl der zusätzlichen Quelle im Browser gespeichert und nach erneutem Öffnen geprüft.
+- Keine automatischen Änderungen an vorhandenen Geräten; keine RF-Aussendungen.
+- Lokale Regressionen prüfen die 0,5-s-Grenze, Timerverlängerung, nicht ausgewählte Quellen,
+  Topic- und Codekollisionen sowie verspätete Offen-Dubletten nach einer Schließmeldung.
+- Eigene Testgeräte und Testquellen anschließend entfernt. Private Daten werden nicht veröffentlicht.
+
 ## Veröffentlichung 0.1.4 – Anlernen und Öffnungskontakte
 
 - 44 Python-Tests sowie zusätzliche Node-Tests für die Anlernauswahl erfolgreich.

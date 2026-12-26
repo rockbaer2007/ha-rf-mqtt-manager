@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.5
+
+- Opt-in multi-source reception with explicit additional receiver/topic selection.
+- Cross-receiver duplicate filtering for button events and latched contacts (0.5 s).
+- Pulse and motion timers still extend with matching receptions.
+- Device/receiver collision validation and stable existing IDs.
+- 53 Python tests plus panel regression tests.
+
 ## 0.1.4
 
 - Learning checkboxes and multi-code selection, stable across polling and repeated receptions.

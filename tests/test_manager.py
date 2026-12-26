@@ -326,6 +326,64 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(added.call_args.args[0][0]._attr_unique_id,"a_motion")
 
 
+class MultiReceiverTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        signals.reset_mock()
+        self.manager=runtime.Manager(MagicMock())
+        self.manager.entries={"one":types.SimpleNamespace(data=SOURCE),"two":types.SimpleNamespace(data=SOURCE)}
+        self.multi=device(multi_source=True,receivers=[{"source_id":"two","topic":"tele/bridge/RESULT"}],debounce=0)
+        self.manager.data["devices"]["a"]=self.multi
+
+    def msg(self, code="001ABC",topic="tele/bridge/RESULT"):
+        return types.SimpleNamespace(topic=topic,retain=False,payload=json.dumps({"RfReceived":{"Data":code}}))
+
+    def test_explicit_opt_in_and_concrete_topics(self):
+        self.assertNotIn("multi_source",device())
+        for extra in ({"multi_source":"yes"},{"receivers":[]},{"receivers":[{"source_id":"one","topic":"tele/bridge/RESULT"}]},
+                      {"receivers":[{"source_id":"two","topic":"tele/+/RESULT"}]},{"multi_source":False},
+                      {"receivers":[{"source_id":"two","topic":"tele/bridge/RESULT"}]*2}):
+            with self.subTest(extra=extra),self.assertRaises(ValueError):
+                device(**{**self.multi,**extra})
+
+    def test_same_code_from_both_receivers_creates_one_event_even_without_debounce(self):
+        with patch.object(runtime,"monotonic",side_effect=[1.0,1.1]):
+            self.manager.receive("one",self.msg());self.manager.receive("two",self.msg())
+        self.assertEqual([c.args[-1] for c in signals.call_args_list],[True,False])
+        self.assertEqual(self.manager.stats["two"]["duplicate_receipts"],1)
+
+    def test_same_receiver_new_press_stays_independent(self):
+        with patch.object(runtime,"monotonic",side_effect=[1.0,1.1]):
+            self.manager.receive("one",self.msg());self.manager.receive("one",self.msg())
+        self.assertTrue(all(c.args[-1] for c in signals.call_args_list))
+
+    def test_other_receiver_after_window_is_new_press(self):
+        with patch.object(runtime,"monotonic",side_effect=[1.0,1.51]):
+            self.manager.receive("one",self.msg());self.manager.receive("two",self.msg())
+        self.assertTrue(all(c.args[-1] for c in signals.call_args_list))
+
+    def test_unselected_source_and_wrong_topic_never_match(self):
+        self.manager.entries["three"]=types.SimpleNamespace(data=SOURCE)
+        self.manager.receive("three",self.msg());self.manager.receive("two",self.msg(topic="tele/other/RESULT"))
+        signals.assert_not_called()
+
+    def test_delayed_open_copy_does_not_reopen_closed_contact(self):
+        self.manager.data["devices"]["a"]=device(**{**self.multi,"kind":"contact","codes":["001ABC","002ABC"],"open_code":"001ABC","closed_code":"002ABC"})
+        with patch.object(runtime,"monotonic",side_effect=[1.0,1.1,1.2]):
+            self.manager.receive("one",self.msg());self.manager.receive("one",self.msg("002ABC"));self.manager.receive("two",self.msg())
+        self.assertEqual([c.args[2]["code"] for c in signals.call_args_list],["001ABC","002ABC"])
+
+    def test_missing_primary_cannot_drive_unloaded_entities(self):
+        self.manager.entries.pop("one")
+        self.manager.receive("two",self.msg());signals.assert_not_called()
+
+    def test_forget_clears_only_one_device(self):
+        dedup=model.ReceiverDedup()
+        packet={"source_id":"one","topic":"t","code":"x"}
+        dedup.duplicate("a",packet,1);dedup.duplicate("b",packet,1)
+        dedup.forget("a")
+        self.assertEqual(list(dedup.seen),[("b","x")])
+
+
 class ContactTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         timers.clear()
@@ -460,6 +518,18 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
         self.manager.entries["one"].entry_id="one"
         state=await websocket.execute(self.hass,self.manager,"state",{})
         self.assertNotIn("data",state["images"][0])
+
+    async def test_multi_receiver_save_keeps_uuid_and_checks_overlap(self):
+        self.manager.entries["two"]=types.SimpleNamespace(data=SOURCE)
+        self.manager.data["devices"]["existing"]=device()
+        multi=device(multi_source=True,receivers=[{"source_id":"two","topic":SOURCE["topic"]}])
+        await websocket.execute(self.hass,self.manager,"device_save",{"id":"existing",**multi})
+        self.assertEqual(set(self.manager.data["devices"]),{"existing"})
+        with self.assertRaises(ValueError):
+            await websocket.execute(self.hass,self.manager,"device_save",device(source_id="two"))
+        self.manager.entries.pop("two")
+        with self.assertRaises(ValueError):
+            await websocket.execute(self.hass,self.manager,"device_save",{"id":"existing",**multi})
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import DOMAIN, VERSION
-from .model import device_config, source_config, text, validate_image
+from .model import device_config, receive_bindings, source_config, text, validate_image
 
 
 @callback
@@ -89,6 +89,10 @@ async def execute(hass, manager, action, data):
         entry = manager.entries[device["source_id"]]
         if not topic_matches_sub(entry.data["topic"], device["topic"]):
             raise ValueError("Geräte-Topic gehört nicht zur Quelle")
+        for source_id, topic in receive_bindings(device):
+            receiver = manager.entries.get(source_id)
+            if receiver is None or not topic_matches_sub(receiver.data["topic"], topic):
+                raise ValueError("Zusatzquelle ist nicht geladen oder das Geräte-Topic passt nicht")
         uid = data.get("id") or uuid4().hex
         if data.get("id") and uid not in manager.data["devices"]:
             raise ValueError("Gerät nicht gefunden")
@@ -101,7 +105,7 @@ async def execute(hass, manager, action, data):
         if device["image"] and device["image"] not in manager.data["images"]:
             raise ValueError("Bild nicht gefunden")
         for key, other in manager.data["devices"].items():
-            if (key != uid and other["source_id"] == device["source_id"] and other["topic"] == device["topic"]
+            if (key != uid and receive_bindings(other) & receive_bindings(device)
                     and other.get("kind", "button") == device.get("kind", "button")
                     and set(other["codes"]) & set(device["codes"])):
                 raise ValueError("Dieser Code ist in dieser Quelle und diesem Topic bereits zugeordnet")
@@ -115,6 +119,7 @@ async def execute(hass, manager, action, data):
             else:
                 manager.data["devices"][uid] = previous
             raise
+        manager.receiver_dedup.forget(uid)
         registry = dr.async_get(hass)
         if registered := registry.async_get_device_by_identifier((DOMAIN, uid), device["source_id"]):
             registry.async_update_device(registered.id, name=device["name"])
@@ -130,6 +135,7 @@ async def execute(hass, manager, action, data):
             manager.data["devices"][uid] = device
             raise
         manager.debounce.seen.pop(uid, None)
+        manager.receiver_dedup.forget(uid)
         registry = er.async_get(hass)
         for entry in er.async_entries_for_config_entry(registry, device["source_id"]):
             if entry.platform == DOMAIN and entry.unique_id in {f"{uid}_{s}" for s in ("pulse", "press", "image", "motion", "contact")}:

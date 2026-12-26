@@ -136,7 +136,55 @@ def device_config(data):
         if motion_enabled:
             raise ValueError("Öffnungskontakte verwenden keinen Bewegungs-Timer")
         result.update(kind=kind, open_code=opened, closed_code=closed, contact_class=contact_class)
+    multi_source = data.get("multi_source", False)
+    receivers = data.get("receivers", [])
+    if not isinstance(multi_source, bool) or not isinstance(receivers, list) or len(receivers) > 19:
+        raise ValueError("Mehrquellenempfang benötigt eine gültige Empfängerauswahl")
+    if multi_source:
+        if not receivers:
+            raise ValueError("Mindestens eine zusätzliche Quelle auswählen")
+        extra, seen = [], {result["source_id"]}
+        for receiver in receivers:
+            if not isinstance(receiver, dict):
+                raise ValueError("Ungültiger Empfänger")
+            source_id = text(receiver.get("source_id"))
+            if source_id in seen:
+                raise ValueError("Jede zusätzliche Quelle nur einmal auswählen")
+            seen.add(source_id)
+            extra.append({"source_id": source_id, "topic": validate_topic(receiver.get("topic"), wildcard=False)})
+        result.update(multi_source=True, receivers=extra)
+    elif receivers:
+        raise ValueError("Zusätzliche Empfänger nur bei aktiviertem Mehrquellenempfang")
     return result
+
+
+def receive_bindings(device):
+    """Explicit concrete topic allowlist; newly configured sources never join silently."""
+    bindings = {(device["source_id"], device["topic"])}
+    if device.get("multi_source", False):
+        bindings.update((r["source_id"], r["topic"]) for r in device.get("receivers", []))
+    return bindings
+
+
+class ReceiverDedup:
+    """Same-code replicas from another receiver, within 0.5 seconds of reception."""
+
+    def __init__(self):
+        self.seen = {}
+
+    def duplicate(self, uid, packet, now):
+        key = (uid, packet["code"])
+        binding = (packet["source_id"], packet["topic"])
+        previous = self.seen.get(key)
+        if previous and previous[:2] != binding and 0 <= now - previous[2] < 0.5:
+            return True
+        self.seen[key] = (*binding, now)
+        return False
+
+    def forget(self, uid):
+        for key in list(self.seen):
+            if key[0] == uid:
+                del self.seen[key]
 
 
 def validate_image(encoded):
