@@ -27,6 +27,34 @@ Version **0.1.7**, Home Assistant **2026.12 or newer**. Receive only.
 - Native authenticated HA image entities; no public upload directory or external image requests.
 - UUID-based identifiers survive editing. Existing MQTT entities and automations are not modified.
 
+## Screenshots
+
+These screenshots were supplied for publication and show the German interface of
+0.1.7. Names, topics and RF codes belong to the illustrated example configuration;
+use your own values for your installation. A prepared MQTT source does not prove radio reception.
+
+### MQTT sources
+
+Four configured sources with separate topics, each shown with a 120-second learning
+duration, manual start limited to 10 minutes, and stop.
+
+[![Four MQTT sources with learning duration and manual start](docs/screenshots/mqtt-sources.png)](docs/screenshots/mqtt-sources.png)
+
+### Device overview
+
+Motion detectors and window/door contacts with device pictures, codes,
+open/closed mapping and explicitly selected additional receivers.
+
+[![Device overview with detectors, contacts and multiple receivers](docs/screenshots/devices.png)](docs/screenshots/devices.png)
+
+### Learning and image gallery
+
+Learning selection and combined adoption (shown without received entries), plus reusable
+device pictures. Learning is off in this view; assigned pictures are protected from deletion.
+Click an image to open it at full size.
+
+[![Learning selection and shared image gallery](docs/screenshots/learning-and-gallery.png)](docs/screenshots/learning-and-gallery.png)
+
 ## Installation and updates
 
 Back up Home Assistant first. Download the release ZIP and extract its
@@ -154,8 +182,8 @@ Synthetic MQTT tests measured approximately 0.501 seconds per pulse; two packets
 the last packet. Temporary test objects were removed; no device commands sent.
 
 35 deterministic local tests pass. HA interfaces are stubbed in unit tests;
-native HA tests provide additional compatibility coverage. Private codes, topics,
-photos and configuration backups are not part of this publication.
+native HA tests provide additional compatibility coverage. Codes, topics, photos
+and configuration backups not explicitly approved for publication are not published.
 
 ```sh
 python -m pip install Pillow voluptuous
