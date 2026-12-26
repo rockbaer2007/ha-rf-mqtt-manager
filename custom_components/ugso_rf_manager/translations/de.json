@@ -1,0 +1,12 @@
+{
+  "title": "UGSo RF MQTT Manager",
+  "config": {
+    "step": {"user": {"title": "MQTT-Funkquelle", "description": "Eine MQTT-Quelle für den Empfang hinzufügen. Weitere Quellen lassen sich im RF MQTT Manager anlegen.", "data": {"name": "Name", "topic": "MQTT-Topic", "code_path": "Code-Datenpfad", "time_path": "Zeit-Datenpfad (optional)"}}},
+    "error": {"invalid_source": "Bitte Topic und JSON-Datenpfade prüfen."},
+    "abort": {"already_configured": "Diese Quelle ist bereits eingerichtet."}
+  },
+  "options": {
+    "step": {"init": {"title": "MQTT-Quelle bearbeiten", "description": "Nach einer Änderung des Quellen-Topics auch die konkreten Topics der Geräte prüfen.", "data": {"name": "Name", "topic": "MQTT-Topic", "code_path": "Code-Datenpfad", "time_path": "Zeit-Datenpfad (optional)"}}},
+    "error": {"invalid_source": "Bitte Topic und JSON-Datenpfade prüfen."}
+  }
+}

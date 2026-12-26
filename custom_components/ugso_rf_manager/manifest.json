@@ -1,0 +1,13 @@
+{
+  "domain": "ugso_rf_manager",
+  "name": "UGSo RF MQTT Manager",
+  "version": "0.1.2",
+  "config_flow": true,
+  "documentation": "https://github.com/rockbaer2007/ha-rf-mqtt-manager",
+  "issue_tracker": "https://github.com/rockbaer2007/ha-rf-mqtt-manager/issues",
+  "codeowners": ["@rockbaer2007"],
+  "dependencies": ["mqtt", "http", "frontend", "panel_custom"],
+  "iot_class": "local_push",
+  "integration_type": "hub",
+  "requirements": []
+}

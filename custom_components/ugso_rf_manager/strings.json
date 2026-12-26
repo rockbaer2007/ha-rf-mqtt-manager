@@ -1,0 +1,12 @@
+{
+  "title": "UGSo RF MQTT Manager",
+  "config": {
+    "step": {"user": {"title": "MQTT RF source", "description": "Add a receive-only MQTT source. More sources can be added in the RF MQTT Manager panel.", "data": {"name": "Name", "topic": "MQTT topic", "code_path": "Code path", "time_path": "Timestamp path (optional)"}}},
+    "error": {"invalid_source": "Check the topic and JSON data paths."},
+    "abort": {"already_configured": "This source is already configured."}
+  },
+  "options": {
+    "step": {"init": {"title": "Edit MQTT source", "description": "After changing the source topic, check the concrete topics of its devices.", "data": {"name": "Name", "topic": "MQTT topic", "code_path": "Code path", "time_path": "Timestamp path (optional)"}}},
+    "error": {"invalid_source": "Check the topic and JSON data paths."}
+  }
+}

@@ -1,0 +1,338 @@
+"""Deterministic unit tests; real HA API compatibility is verified on HA separately."""
+
+import asyncio
+import base64
+from io import BytesIO
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import types
+import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from PIL import Image
+
+ROOT = Path(__file__).parents[1] / "custom_components" / "ugso_rf_manager"
+package = types.ModuleType("rf_test")
+package.__path__ = [str(ROOT)]
+sys.modules["rf_test"] = package
+
+
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, ROOT / file)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+model = load("rf_test.model", "model.py")
+const = load("rf_test.const", "const.py")
+
+
+def module(name, **kwargs):
+    mod = types.ModuleType(name)
+    mod.__dict__.update(kwargs)
+    sys.modules[name] = mod
+    return mod
+
+
+module("homeassistant")
+def callback(fn):
+    fn.test_loop_callback = True
+    return fn
+
+module("homeassistant.core", callback=callback)
+module("homeassistant.components", mqtt=MagicMock(), panel_custom=MagicMock())
+module("homeassistant.components.http", StaticPathConfig=MagicMock())
+signals = MagicMock()
+module("homeassistant.helpers")
+module("homeassistant.helpers.dispatcher", async_dispatcher_send=signals, async_dispatcher_connect=MagicMock())
+module("homeassistant.helpers.storage", Store=MagicMock())
+
+
+class Entity:
+    def __init__(self):
+        pass
+
+    def async_write_ha_state(self):
+        self.writes = getattr(self, "writes", 0) + 1
+
+    async def async_will_remove_from_hass(self):
+        pass
+
+
+module("homeassistant.helpers.entity", Entity=Entity, DeviceInfo=lambda **kw: kw)
+module("homeassistant.components.binary_sensor", BinarySensorEntity=type("Binary", (Entity,), {}))
+timers = []
+
+
+def call_later(hass, delay, callback):
+    timer = {"delay": delay, "callback": callback, "cancelled": False}
+    timers.append(timer)
+    def cancel():
+        timer["cancelled"] = True
+    return cancel
+
+
+module("homeassistant.helpers.event", async_call_later=call_later)
+runtime = load("rf_test.runtime", "__init__.py")
+entity = load("rf_test.entity", "entity.py")
+binary = load("rf_test.binary_sensor", "binary_sensor.py")
+
+
+class EventBase(Entity):
+    def _trigger_event(self, kind, attributes):
+        self.events = getattr(self, "events", []) + [(kind, attributes)]
+
+
+module("homeassistant.components.event", EventEntity=EventBase)
+event = load("rf_test.event", "event.py")
+
+
+class ImageBase(Entity):
+    def __init__(self, hass):
+        self.hass = hass
+
+
+module("homeassistant.components.image", ImageEntity=ImageBase)
+image_platform = load("rf_test.image", "image.py")
+
+module("homeassistant.components.websocket_api", websocket_command=lambda schema: lambda f:f,
+       async_response=lambda f:f, async_register_command=MagicMock())
+sys.modules["homeassistant.components"].websocket_api = sys.modules["homeassistant.components.websocket_api"]
+module("homeassistant.config_entries", SOURCE_USER="user")
+module("homeassistant.helpers.device_registry", async_get=MagicMock())
+module("homeassistant.helpers.entity_registry", async_get=MagicMock())
+module("paho");module("paho.mqtt")
+module("paho.mqtt.client", topic_matches_sub=lambda sub,topic:sub==topic)
+websocket = load("rf_test.websocket", "websocket.py")
+
+SOURCE = model.source_config({"name": "Bridge", "topic": "tele/bridge/RESULT"})
+
+
+def device(**overrides):
+    return model.device_config({"name":"Test", "source_id":"one", "topic":"tele/bridge/RESULT",
+                                "codes":["001abc"], **overrides})
+
+
+class ParserTests(unittest.TestCase):
+    def test_leading_zeros_and_case(self):
+        self.assertEqual(model.code(" 001abc "), "001ABC")
+
+    def test_repeated_code_same_source_second_is_valid(self):
+        payload = '{"Time":"2026-12-26T14:00:00","RfReceived":{"Data":"001abc"}}'
+        self.assertEqual(model.parse_packet(payload, SOURCE), model.parse_packet(payload, SOURCE))
+
+    def test_optional_missing_time(self):
+        self.assertIsNone(model.parse_packet('{"RfReceived":{"Data":"00"}}', SOURCE)["source_time"])
+
+    def test_custom_path(self):
+        s = model.source_config({"name":"Other", "topic":"rf/+/data", "code_path":"payload.code", "time_path":""})
+        self.assertEqual(model.parse_packet('{"payload":{"code":"00ac"}}', s)["code"], "00AC")
+
+    def test_rejects_bad_payloads(self):
+        for value in ("", "{", "[]", '{"RfReceived":{"Data":true}}', '{"RfReceived":{"Data":{}}}', "x"*32769):
+            with self.subTest(value=value[:50]), self.assertRaises(ValueError):
+                model.parse_packet(value, SOURCE)
+
+    def test_rejects_bad_sources(self):
+        for topic in ("#", "+", "tele/foo#", "tele/#/x", "tele/a+b", "a\x00b"):
+            with self.subTest(topic=topic), self.assertRaises(ValueError):
+                model.source_config({"name":"Test", "topic":topic})
+
+    def test_rejects_code_types(self):
+        for value in (None, True, 1.5, {}, [], "", "x"*129):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                model.code(value)
+
+    def test_device_limits(self):
+        for values in ({"pulse":float("nan")}, {"pulse":0}, {"debounce":-1}, {"image":"../../x"}, {"topic":"tele/+/RESULT"}, {"codes":[]}, {"icon":"<img>"}):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                device(**values)
+
+    def test_burst_and_new_press_same_second(self):
+        d=model.Debounce()
+        self.assertTrue(d.accept("a",0,0.15))
+        self.assertFalse(d.accept("a",0.05,0.15))
+        self.assertFalse(d.accept("a",0.1,0.15))
+        self.assertTrue(d.accept("a",0.3,0.15))
+        self.assertTrue(d.accept("b",0.3,0.15))
+
+    def test_zero_debounce_keeps_every_packet(self):
+        d=model.Debounce()
+        self.assertTrue(d.accept("a",0,0))
+        self.assertTrue(d.accept("a",0,0))
+
+
+class ImageTests(unittest.TestCase):
+    @staticmethod
+    def picture(fmt="PNG", color="red"):
+        b=BytesIO(); Image.new("RGB",(8,8),color).save(b,format=fmt)
+        return base64.b64encode(b.getvalue()).decode()
+
+    def test_all_supported_formats(self):
+        for fmt in ("PNG","JPEG","WEBP"):
+            digest,mime,raw=model.validate_image(self.picture(fmt))
+            self.assertEqual(len(digest),64)
+            self.assertTrue(mime.startswith("image/"))
+            self.assertTrue(raw)
+
+    def test_content_dedup(self):
+        a=model.validate_image(self.picture())
+        self.assertEqual(a[0],model.validate_image(self.picture())[0])
+        self.assertNotEqual(a[0],model.validate_image(self.picture(color="blue"))[0])
+
+    def test_rejects_svg_and_invalid_and_large(self):
+        for value in ("!bad!", base64.b64encode(b'<svg onload="alert(1)"/>').decode(), "a"*3_000_000):
+            with self.subTest(value=value[:20]), self.assertRaises(ValueError):
+                model.validate_image(value)
+
+
+class RuntimeTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        signals.reset_mock(); timers.clear()
+        self.manager=runtime.Manager(MagicMock())
+        self.manager.entries={"one":types.SimpleNamespace(data=SOURCE),"two":types.SimpleNamespace(data=SOURCE)}
+        self.manager.data["devices"]={"a":device(),"b":device(source_id="two")}
+
+    def msg(self, code="001abc", retain=False, topic="tele/bridge/RESULT"):
+        return types.SimpleNamespace(payload=json.dumps({"Time":"same-second", "RfReceived":{"Data":code}}), topic=topic, retain=retain)
+
+    def test_retained_never_triggers(self):
+        self.manager.receive("one",self.msg(retain=True))
+        signals.assert_not_called()
+        self.assertEqual(self.manager.stats["one"]["retained_ignored"],1)
+
+    def test_source_isolation(self):
+        self.manager.receive("one",self.msg())
+        self.assertEqual(signals.call_args.args[1],f"{const.SIGNAL_PACKET}_a")
+        self.assertEqual(signals.call_count,1)
+
+    def test_topic_isolation(self):
+        self.manager.receive("one",self.msg(topic="tele/different/RESULT"))
+        signals.assert_not_called()
+
+    def test_invalid_is_counted_not_raised(self):
+        self.manager.receive("one",types.SimpleNamespace(payload="invalid",topic="tele/bridge/RESULT",retain=False))
+        self.assertEqual(self.manager.stats["one"]["invalid"],1)
+
+    def test_learn_only_opt_in_bounded(self):
+        self.manager.receive("one",self.msg());self.assertEqual(len(self.manager.recent),0)
+        self.manager.learn_until["one"]=float("inf")
+        for _ in range(120):self.manager.receive("one",self.msg())
+        self.assertEqual(len(self.manager.recent),100)
+        self.assertNotIn("payload",self.manager.recent[0])
+
+    def test_two_presses_same_sender_time(self):
+        with patch.object(runtime,"monotonic",side_effect=[1.0,1.3]):
+            self.manager.receive("one",self.msg());self.manager.receive("one",self.msg())
+        self.assertTrue(all(call.args[-1] for call in signals.call_args_list))
+
+    async def test_pulse_retrigger_and_unload(self):
+        b=binary.RFImpulse(self.manager,"a");b.hass=self.manager.hass
+        self.assertFalse(b._attr_is_on)
+        b.packet({},True);first=timers[-1]
+        self.assertTrue(b._attr_is_on);self.assertEqual(first["delay"],0.5)
+        b.packet({},False);self.assertTrue(first["cancelled"])
+        timers[-1]["callback"](None);self.assertFalse(b._attr_is_on)
+        b.packet({},True);await b.async_will_remove_from_hass();self.assertTrue(timers[-1]["cancelled"])
+
+    async def test_mqtt_callback_runs_on_event_loop(self):
+        hass=MagicMock();hass.data={const.DOMAIN:self.manager}
+        hass.config_entries.async_forward_entry_setups=AsyncMock()
+        entry=MagicMock();entry.entry_id="one";entry.data=SOURCE
+        with patch.object(runtime.mqtt,"async_subscribe",new=AsyncMock()) as subscribe:
+            await runtime.async_setup_entry(hass,entry)
+            cb=subscribe.call_args.args[2]
+            self.assertTrue(cb.test_loop_callback)
+            cb(self.msg())
+        self.assertEqual(signals.call_count,1)
+
+    def test_event_independent_of_impulse(self):
+        e=event.RFPress(self.manager,"a")
+        p={"code":"00", "topic":"t", "source_time":"same", "received_at":"now"}
+        e.packet(p,True);e.packet(p,False);e.packet(p,True)
+        self.assertEqual(len(e.events),2)
+
+    def test_image_callback_is_explicitly_event_loop_safe(self):
+        i=image_platform.RFImage(self.manager,"a")
+        self.assertTrue(i.config_changed.test_loop_callback)
+        i.config_changed()
+        self.assertEqual(i.writes,1)
+
+    def test_image_change_updates_timestamp_and_content(self):
+        i=image_platform.RFImage(self.manager,"a")
+        old=i._attr_image_last_updated
+        encoded=ImageTests.picture()
+        uid,mime,raw=model.validate_image(encoded)
+        self.manager.data["images"][uid]={"mime":mime,"data":encoded}
+        self.manager.data["devices"]["a"]["image"]=uid
+        i.config_changed()
+        self.assertGreaterEqual(i._attr_image_last_updated,old)
+        self.assertTrue(i.available);self.assertEqual(i.image(),raw)
+
+
+class WebSocketTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.hass=MagicMock()
+        async def executor(fn,*args):return fn(*args)
+        self.hass.async_add_executor_job=executor
+        self.manager=runtime.Manager(self.hass)
+        self.manager.store.async_save=AsyncMock()
+        self.manager.entries={"one":types.SimpleNamespace(data=SOURCE)}
+        self.hass.data={const.DOMAIN:self.manager}
+
+    async def test_admin_required_before_any_data(self):
+        connection=MagicMock()
+        connection.user=types.SimpleNamespace(is_admin=False)
+        await websocket.command(self.hass,connection,{"id":1,"action":"state","data":{}})
+        connection.send_result.assert_not_called()
+        connection.send_error.assert_called_once_with(1,"unauthorized","Administrator erforderlich")
+
+    async def test_missing_user_denied(self):
+        connection=MagicMock();connection.user=None
+        await websocket.command(self.hass,connection,{"id":1,"action":"state","data":{}})
+        connection.send_result.assert_not_called()
+
+    async def test_admin_state_success(self):
+        connection=MagicMock();connection.user=types.SimpleNamespace(is_admin=True)
+        self.manager.entries["one"].entry_id="one"
+        await websocket.command(self.hass,connection,{"id":1,"action":"state","data":{}})
+        connection.send_result.assert_called_once()
+        connection.send_error.assert_not_called()
+
+    async def test_upload_dedup_and_used_image_guard(self):
+        data={"name":"one.png","data":ImageTests.picture()}
+        a=await websocket.execute(self.hass,self.manager,"image_upload",data)
+        b=await websocket.execute(self.hass,self.manager,"image_upload",{**data,"name":"different-name.png"})
+        self.assertFalse(a["duplicate"]);self.assertTrue(b["duplicate"])
+        self.assertEqual(len(self.manager.data["images"]),1)
+        self.manager.data["devices"]["a"]=device(image=a["id"])
+        with self.assertRaises(ValueError):
+            await websocket.execute(self.hass,self.manager,"image_delete",{"id":a["id"],"confirm":True})
+        self.assertIn(a["id"],self.manager.data["images"])
+
+    async def test_save_maintains_uuid_and_rejects_duplicate(self):
+        self.manager.data["devices"]["stable"]=device()
+        await websocket.execute(self.hass,self.manager,"device_save",{"id":"stable",**device(name="Renamed")})
+        self.assertEqual(list(self.manager.data["devices"]),["stable"])
+        with self.assertRaises(ValueError):
+            await websocket.execute(self.hass,self.manager,"device_save",device(name="Duplicate"))
+
+    async def test_failed_storage_rolls_back(self):
+        self.manager.store.async_save.side_effect=OSError("disk full")
+        with self.assertRaises(OSError):
+            await websocket.execute(self.hass,self.manager,"device_save",device())
+        self.assertEqual(self.manager.data["devices"],{})
+
+    async def test_state_does_not_expose_image_bytes(self):
+        await websocket.execute(self.hass,self.manager,"image_upload",{"name":"a.png","data":ImageTests.picture()})
+        self.manager.entries["one"].entry_id="one"
+        state=await websocket.execute(self.hass,self.manager,"state",{})
+        self.assertNotIn("data",state["images"][0])
+
+
+if __name__ == "__main__":
+    unittest.main()

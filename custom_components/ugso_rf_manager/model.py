@@ -1,0 +1,152 @@
+"""Bounded parsing and validation. No eval, templates or network access."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+from hashlib import sha256
+from io import BytesIO
+import json
+import math
+import re
+
+from PIL import Image, UnidentifiedImageError
+
+MAX_IMAGE = 2 * 1024 * 1024
+MAX_PAYLOAD = 32768
+IMAGE_ID = re.compile(r"^[0-9a-f]{64}$")
+PATH = re.compile(r"^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$")
+
+
+def text(value, limit=128):
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ValueError("Text fehlt oder ist zu lang")
+    return value.strip()
+
+
+def code(value):
+    """Normalize strings without stripping significant leading zeros."""
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise ValueError("Code muss Text oder Ganzzahl sein")
+    return text(str(value)).upper()
+
+
+def path_value(payload, path):
+    if not PATH.fullmatch(path):
+        raise ValueError("Datenpfad muss z. B. RfReceived.Data sein")
+    current = payload
+    for key in path.split("."):
+        if not isinstance(current, dict) or key not in current:
+            raise ValueError("Datenpfad nicht gefunden")
+        current = current[key]
+    return current
+
+
+def validate_topic(topic, wildcard=True):
+    topic = text(topic, 512)
+    if "\x00" in topic or topic.startswith("$share/"):
+        raise ValueError("Ungültiges Topic")
+    for i, level in enumerate(topic.split("/")):
+        if ("#" in level and (level != "#" or i != len(topic.split("/")) - 1)) or (
+            "+" in level and level != "+"
+        ):
+            raise ValueError("Ungültiger MQTT-Platzhalter")
+    if not wildcard and ("+" in topic or "#" in topic):
+        raise ValueError("Für Geräte ein konkretes Topic verwenden")
+    if topic in ("#", "+"):
+        raise ValueError("Bitte das Topic der Funkquelle eingrenzen")
+    return topic
+
+
+def source_config(data):
+    result = {
+        "name": text(data.get("name")),
+        "topic": validate_topic(data.get("topic")),
+        "code_path": text(data.get("code_path", "RfReceived.Data")),
+        "time_path": str(data.get("time_path", "Time")).strip(),
+    }
+    for key in ("code_path", "time_path"):
+        if result[key] and not PATH.fullmatch(result[key]):
+            raise ValueError("Ungültiger Datenpfad")
+    return result
+
+
+def parse_packet(payload, config):
+    if not isinstance(payload, str) or len(payload) > MAX_PAYLOAD:
+        raise ValueError("Nachricht zu groß")
+    try:
+        obj = json.loads(payload)
+    except (ValueError, RecursionError) as err:
+        raise ValueError("Kein gültiges JSON") from err
+    result = {"code": code(path_value(obj, config["code_path"])), "source_time": None}
+    if config.get("time_path"):
+        try:
+            value = path_value(obj, config["time_path"])
+            if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+                result["source_time"] = str(value)[:128]
+        except ValueError:
+            pass
+    return result
+
+
+def device_config(data):
+    codes = data.get("codes", [])
+    if not isinstance(codes, list) or not 1 <= len(codes) <= 16:
+        raise ValueError("Ein bis 16 Codes angeben")
+    pulse = float(data.get("pulse", 0.5))
+    debounce = float(data.get("debounce", 0.15))
+    if not math.isfinite(pulse) or not 0.05 <= pulse <= 60:
+        raise ValueError("Impulsdauer muss zwischen 0,05 und 60 s liegen")
+    if not math.isfinite(debounce) or not 0 <= debounce <= 5:
+        raise ValueError("Entprellzeit muss zwischen 0 und 5 s liegen")
+    icon = text(data.get("icon", "mdi:gesture-tap-button"))
+    if not re.fullmatch(r"mdi:[a-z0-9-]+", icon):
+        raise ValueError("Ein mdi: Icon verwenden")
+    image = str(data.get("image", ""))
+    if image and not IMAGE_ID.fullmatch(image):
+        raise ValueError("Ungültige Bildreferenz")
+    return {
+        "name": text(data.get("name")),
+        "source_id": text(data.get("source_id")),
+        "topic": validate_topic(data.get("topic"), wildcard=False),
+        "codes": sorted({code(c) for c in codes}),
+        "pulse": pulse,
+        "debounce": debounce,
+        "icon": icon,
+        "image": image,
+    }
+
+
+def validate_image(encoded):
+    """Decode only raster images; preserve exact bytes for content deduplication."""
+    if not isinstance(encoded, str) or len(encoded) > (MAX_IMAGE * 4 // 3 + 8):
+        raise ValueError("Bild ist größer als 2 MB")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error) as err:
+        raise ValueError("Ungültige Bilddaten") from err
+    if not raw or len(raw) > MAX_IMAGE:
+        raise ValueError("Bild ist leer oder zu groß")
+    try:
+        with Image.open(BytesIO(raw)) as image:
+            if image.format not in ("PNG", "JPEG", "WEBP"):
+                raise ValueError("Nur PNG, JPEG und WebP erlaubt")
+            if image.width * image.height > 16_000_000 or max(image.size) > 8192:
+                raise ValueError("Bildauflösung zu groß")
+            mime = Image.MIME[image.format]
+            image.verify()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as err:
+        raise ValueError("Ungültiges Bild") from err
+    return sha256(raw).hexdigest(), mime, raw
+
+
+class Debounce:
+    """Collapse radio bursts by reception time, not second-resolution sender time."""
+
+    def __init__(self):
+        self.seen = {}
+
+    def accept(self, device_id, now, interval):
+        previous = self.seen.get(device_id)
+        self.seen[device_id] = now
+        return previous is None or now - previous >= interval
