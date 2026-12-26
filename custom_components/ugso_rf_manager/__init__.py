@@ -64,7 +64,8 @@ class Manager:
                 if device.get("kind") == "contact":
                     continue
             accepted = not duplicate and self.debounce.accept(uid, now, device["debounce"])
-            async_dispatcher_send(self.hass, f"{SIGNAL_PACKET}_{uid}", packet, accepted)
+            dispatched = {**packet, "receiver_duplicate": True} if duplicate else packet
+            async_dispatcher_send(self.hass, f"{SIGNAL_PACKET}_{uid}", dispatched, accepted)
 
 
 async def async_setup(hass, config):

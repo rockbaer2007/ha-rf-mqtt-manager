@@ -256,6 +256,28 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         timers[-1]["callback"](None);self.assertFalse(b._attr_is_on)
         b.packet({},True);await b.async_will_remove_from_hass();self.assertTrue(timers[-1]["cancelled"])
 
+    def test_delayed_receiver_copy_cannot_start_second_pulse(self):
+        pulse=binary.RFImpulse(self.manager,"a");pulse.hass=self.manager.hass
+        pulse.packet({},True);timers[-1]["callback"](None)
+        count=len(timers);writes=pulse.writes
+        pulse.packet({"receiver_duplicate":True},False)
+        self.assertFalse(pulse._attr_is_on)
+        self.assertEqual(len(timers),count);self.assertEqual(pulse.writes,writes)
+
+    def test_receiver_copy_extends_only_active_pulse(self):
+        pulse=binary.RFImpulse(self.manager,"a");pulse.hass=self.manager.hass
+        pulse.packet({},True);first=timers[-1]
+        pulse.packet({"receiver_duplicate":True},False)
+        self.assertTrue(pulse._attr_is_on);self.assertTrue(first["cancelled"])
+        self.assertEqual(len(timers),2)
+
+    def test_receiver_copy_cannot_restart_finished_motion(self):
+        self.manager.data["devices"]["a"]=device(motion_enabled=True)
+        motion=binary.RFMotion(self.manager,"a");motion.hass=self.manager.hass
+        motion.packet({},True);timers[-1]["callback"](None)
+        count=len(timers);motion.packet({"receiver_duplicate":True},False)
+        self.assertFalse(motion._attr_is_on);self.assertEqual(len(timers),count)
+
     async def test_mqtt_callback_runs_on_event_loop(self):
         hass=MagicMock();hass.data={const.DOMAIN:self.manager}
         hass.config_entries.async_forward_entry_setups=AsyncMock()
@@ -350,6 +372,8 @@ class MultiReceiverTests(unittest.IsolatedAsyncioTestCase):
             self.manager.receive("one",self.msg());self.manager.receive("two",self.msg())
         self.assertEqual([c.args[-1] for c in signals.call_args_list],[True,False])
         self.assertEqual(self.manager.stats["two"]["duplicate_receipts"],1)
+        self.assertNotIn("receiver_duplicate",signals.call_args_list[0].args[2])
+        self.assertTrue(signals.call_args_list[1].args[2]["receiver_duplicate"])
 
     def test_same_receiver_new_press_stays_independent(self):
         with patch.object(runtime,"monotonic",side_effect=[1.0,1.1]):

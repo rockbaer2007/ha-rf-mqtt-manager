@@ -124,7 +124,7 @@ class UGSORFManager extends HTMLElement {
         check.onchange=()=>{topic.disabled=!enabled.checked||!check.checked;};rows.push({source_id:source.id,check,topic});
       }
       windowField=this.field(box,'Dublettenfenster in Sekunden (0–10)',duplicateWindow,'number');windowField.min='0';windowField.max='10';windowField.step='0.1';windowField.required=true;windowField.disabled=!enabled.checked;
-      box.append(this.el('p','Gleiche Codes verschiedener Empfänger innerhalb dieses Fensters werden zusammengefasst. 0 deaktiviert den Filter; bisheriger Standard: 0,5 s. Bei verzögerten Bridges sind z. B. 2,5 s sinnvoll. Impuls und Bewegung verlängern sich bis zur letzten Meldung. Sehr schnelle gleiche Betätigungen über wechselnde Empfänger können zusammenfallen. Die Entprellung derselben Quelle bleibt separat.','muted'));
+      box.append(this.el('p','Gleiche Codes verschiedener Empfänger innerhalb dieses Fensters werden zusammengefasst. 0 deaktiviert den Filter; bisheriger Standard: 0,5 s. Bei verzögerten Bridges sind z. B. 2,5 s sinnvoll. Noch aktive Impuls-/Bewegungstimer werden verlängert; bereits beendete werden durch Kopien nicht neu gestartet. Sehr schnelle gleiche Betätigungen über wechselnde Empfänger können zusammenfallen. Die Entprellung derselben Quelle bleibt separat.','muted'));
     };
     enabled.onchange=refresh;refresh();
     const read=()=>({multi_source:enabled.checked,receivers:enabled.checked?rows.filter(r=>r.check.checked).map(r=>({source_id:r.source_id,topic:r.topic.value})):[],duplicate_window:Number(windowField.value)});read.refresh=refresh;return read;

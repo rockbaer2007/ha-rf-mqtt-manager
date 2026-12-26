@@ -82,6 +82,8 @@ class RFImpulse(RFEntity, BinarySensorEntity):
 
     @callback
     def packet(self, packet, accepted):
+        if packet.get("receiver_duplicate") and not self._attr_is_on:
+            return
         if self._cancel:
             self._cancel()
         self._attr_is_on = True

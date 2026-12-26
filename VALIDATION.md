@@ -1,5 +1,19 @@
 # Gemeinsame Erstprüfung
 
+## Veröffentlichung 0.1.7 – keine zweite Impulsflanke durch verspätete Kopien
+
+- 65 Python-Tests und Node-Paneltests erfolgreich. Empfängerdubletten sind von
+  normaler Ereignis-Entprellung getrennt markiert. Beendete Impuls-/Bewegungstimer
+  bleiben aus; noch aktive Timer werden verlängert.
+- Native Nachprüfung auf HA Core 2026.12.3 mit zwei eigenen MQTT-Testquellen:
+  gleicher Code mit 1,896 Sekunden Empfangsabstand bei 2,5-Sekunden-Fenster.
+- Vor der zweiten Meldung war der 0,5-Sekunden-Impuls bereits aus. Er blieb auch
+  danach aus. Recorder bestätigte genau eine Ein-/Aus-Folge (etwa 0,502 Sekunden)
+  und genau ein Tastendruck-Ereignis. Keine zweite Impulsflanke.
+- Der noch aktive Bewegungszustand blieb während der Kopie an und wurde verlängert.
+- Native Anlernprüfungen aus 0.1.6 bleiben gültig; manueller Modus war nach dem
+  Neustart aus. Keine RF-Aussendungen oder Testpakete auf realen Bridge-Topics.
+
 ## Veröffentlichung 0.1.6 – Zeitfenster und Anlerndauer
 
 - 62 Python-Tests und Node-Paneltests erfolgreich. Wertebereiche, alte Standardwerte,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7
+
+- Delayed cross-receiver copies no longer create a second pulse after the original pulse ended.
+- Copies extend active pulse/motion timers; finished timers stay off. Same-source debounce remains separate.
+- Includes configurable duplicate/learning windows from 0.1.6. 65 Python tests and Node panel tests.
+
 ## 0.1.6
 
 - Per-device cross-receiver duplicate window, 0–10 seconds; legacy default 0.5 s, 0 disables it.
