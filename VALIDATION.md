@@ -56,9 +56,10 @@
 - Vorhandener MQTT-Konfigurationseintrag: ID, Änderungszeit und Optionen vor/nach
   der Arbeit identisch. Keine Broker-/Geräteanmeldung geändert.
 
-Der gemeinsame Test mit einem echten Funksender steht noch aus. Es wurden nur
-synthetische Meldungen auf isolierten Test-Topics publiziert. Auf produktiven
-Bridge-Topics wird ausschließlich abonniert, niemals publiziert.
+Der anschließende gemeinsame Praxistest wurde vom Nutzer als erfolgreich bestätigt:
+Sonoff RF Bridge 433 mit Tasmota-Firmware. Auf produktiven Bridge-Topics wird
+ausschließlich abonniert, niemals publiziert. Die unten aufgeführten genauen
+Timer-Messungen stammen aus isolierten synthetischen MQTT-Tests.
 
 Keine eigenen Hardware-Schaltbefehle oder RF-Aussendungen. Testmeldungen nur
 auf neuen isolierten MQTT-Topics. Private Topics, Codes, Bilder und Messdaten
