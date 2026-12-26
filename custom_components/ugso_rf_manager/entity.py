@@ -7,19 +7,21 @@ from homeassistant.helpers.entity import DeviceInfo, Entity
 from .const import DOMAIN, SIGNAL_CONFIG, SIGNAL_PACKET
 
 
-def setup_entities(hass, entry, async_add_entities, factory):
+def setup_entities(hass, entry, async_add_entities, factory, predicate=None):
     manager = hass.data[DOMAIN]
     known = {}
 
     @callback
     def sync():
+        wanted = {uid for uid, device in manager.data["devices"].items()
+                  if device["source_id"] == entry.entry_id and (predicate is None or predicate(device))}
         for uid, device in manager.data["devices"].items():
-            if device["source_id"] == entry.entry_id and uid not in known:
+            if uid in wanted and uid not in known:
                 entity = factory(manager, uid)
                 known[uid] = entity
                 async_add_entities([entity])
         for uid, entity in list(known.items()):
-            if uid not in manager.data["devices"]:
+            if uid not in wanted:
                 known.pop(uid)
                 hass.async_create_task(entity.async_remove())
 

@@ -128,7 +128,7 @@ async def execute(hass, manager, action, data):
         manager.debounce.seen.pop(uid, None)
         registry = er.async_get(hass)
         for entry in er.async_entries_for_config_entry(registry, device["source_id"]):
-            if entry.platform == DOMAIN and entry.unique_id in {f"{uid}_{s}" for s in ("pulse", "press", "image")}:
+            if entry.platform == DOMAIN and entry.unique_id in {f"{uid}_{s}" for s in ("pulse", "press", "image", "motion")}:
                 registry.async_remove(entry.entity_id)
         devices = dr.async_get(hass)
         if registered := devices.async_get_device_by_identifier((DOMAIN, uid), device["source_id"]):

@@ -1,7 +1,7 @@
 # UGSo RF MQTT Manager
 
 Lokale Home-Assistant-Integration zum Anlernen von Funkcodes aus mehreren MQTT-Quellen.
-Erste gemeinsame Testreihe, Stand 0.1.2, für HA 2026.12 oder neuer; keine Sendefunktion.
+Stand 0.1.3, für HA 2026.12 oder neuer; keine Sendefunktion.
 
 - Je Quelle frei einstellbares MQTT-Topic, Code-Datenpfad und optionaler Zeitpfad.
 - Beispiel: `tele/TasmotaBridge_433_2/RESULT`, `RfReceived.Data`, `Time`.
@@ -13,6 +13,11 @@ Erste gemeinsame Testreihe, Stand 0.1.2, für HA 2026.12 oder neuer; keine Sende
   denselben Taster auslösen. Keine automatische Übernahme unbekannter Codes.
 - Pro Gerät drei native Entitäten: Impuls-Binärsensor, Tastendruck-Ereignis und Bild.
 - Standardimpuls 0,5 Sekunden, nach jedem passenden Paket neu gestartet.
+- Optionale Bewegungserkennung pro Gerät: eigener Binärsensor mit Geräteklasse
+  `motion`. Standardmäßig 10 Sekunden bis frei nach der letzten Funkmeldung,
+  einstellbar von 0,5 bis 3600 Sekunden. Jede passende Meldung verlängert die Zeit,
+  auch wenn die Ereignis-Entprellung sie zusammenfasst. Der kurze Impuls und das
+  Tastendruck-Ereignis bleiben unabhängig. Unter **Gerät → Bearbeiten** aktivieren.
 - Standardentprellung 0,15 Sekunden Funkruhe für separate Ereignisse; 0 für jedes Paket.
 - Gleicher Code mit gleichem Sekunden-Zeitstempel bleibt ein gültiger Empfang.
   Die Empfangszeit und Entprellung entscheiden, nicht ein Vergleich des Senderdatums.
@@ -39,7 +44,7 @@ Es wird nichts an die Bridge oder angeschlossene Geräte gesendet.
 
 ## Grenzen
 
-Diese Version behandelt Codes als Taster. Zustandsbehaftete Fensterkontakte,
+Diese Version behandelt Codes als Taster und optional als Bewegung. Zustandsbehaftete Fensterkontakte,
 Sabotagezustände, RF-Protokolldekodierung und RF-Senden sind nicht enthalten.
 Bei Paketverlust kann kein Tastendruck erfunden werden. Identische Bilder werden
 bytegenau erkannt; anders komprimierte oder zugeschnittene Bilder können verschieden sein.

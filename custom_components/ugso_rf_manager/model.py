@@ -95,6 +95,12 @@ def device_config(data):
         raise ValueError("Ein bis 16 Codes angeben")
     pulse = float(data.get("pulse", 0.5))
     debounce = float(data.get("debounce", 0.15))
+    motion_enabled = data.get("motion_enabled", False)
+    motion_duration = float(data.get("motion_duration", 10))
+    if not isinstance(motion_enabled, bool):
+        raise ValueError("Bewegungserkennung muss ein/aus sein")
+    if not math.isfinite(motion_duration) or not 0.5 <= motion_duration <= 3600:
+        raise ValueError("Bewegungsdauer muss zwischen 0,5 und 3600 s liegen")
     if not math.isfinite(pulse) or not 0.05 <= pulse <= 60:
         raise ValueError("Impulsdauer muss zwischen 0,05 und 60 s liegen")
     if not math.isfinite(debounce) or not 0 <= debounce <= 5:
@@ -112,6 +118,8 @@ def device_config(data):
         "codes": sorted({code(c) for c in codes}),
         "pulse": pulse,
         "debounce": debounce,
+        "motion_enabled": motion_enabled,
+        "motion_duration": motion_duration,
         "icon": icon,
         "image": image,
     }

@@ -63,3 +63,26 @@ Bridge-Topics wird ausschließlich abonniert, niemals publiziert.
 Keine eigenen Hardware-Schaltbefehle oder RF-Aussendungen. Testmeldungen nur
 auf neuen isolierten MQTT-Topics. Private Topics, Codes, Bilder und Messdaten
 gehören nicht in öffentliche Testberichte.
+
+## Bewegungserkennung 0.1.3
+
+- 35 lokale Tests erfolgreich; hinzugekommen sind unabhängige Bewegungs- und
+  Impulstimer, Verlängerung auch bei entprellten Paketen, einstellbare Dauer,
+  Geräteklasse motion sowie die ausdrückliche Aktivierung pro Gerät.
+- Standard: 10 Sekunden nach letzter passender Funkmeldung bis frei. Der kurze
+  Impuls und das Ereignis bleiben erhalten und besitzen eigene eindeutige IDs.
+- Bestehende Geräte werden nicht automatisch durch ein Datenformat-Upgrade
+  umgedeutet; Bewegung wird ausdrücklich über die Geräteoption aktiviert.
+- YAML-/Broker-Einstellungen und vorhandene Geräte-IDs werden nicht migriert.
+- Die vom Nutzer gezeigte Oberfläche funktionierte laut Rückmeldung bereits;
+  eine Änderung an der Verbindungs-/Wiederverbindungslogik ist nicht enthalten.
+- Native Bewegungsprüfung auf Core 2026.12.3 erfolgreich: Zwischenzustand
+  Impuls aus / Bewegung an bestätigt. Nach zwei Meldungen im Abstand von
+  2,361 s blieb Bewegung durchgehend 12,362 s an und endete 10,001 s nach
+  der zweiten Meldung. Die beiden kurzen Impulse blieben bei etwa 0,501 s.
+- Bewegungsentitäten mit device_class motion nativ angelegt und bei den beiden
+  vorhandenen Meldern mit jeweils 10 Sekunden aktiviert. Die bisherigen sechs
+  Entitäts-IDs und alle vorhandenen Gerätefelder/Bildzuordnungen blieben erhalten.
+- Temporäres Testgerät mit vier Entitäten und eigene MQTT-Testquelle anschließend
+  bereinigt; keine Publikation auf produktiven RF-Topics.
+- Keine RF-Fehler/Warnungen im verfügbaren Systemprotokoll nach Abschluss.

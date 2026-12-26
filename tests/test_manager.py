@@ -64,7 +64,8 @@ class Entity:
 
 
 module("homeassistant.helpers.entity", Entity=Entity, DeviceInfo=lambda **kw: kw)
-module("homeassistant.components.binary_sensor", BinarySensorEntity=type("Binary", (Entity,), {}))
+module("homeassistant.components.binary_sensor", BinarySensorEntity=type("Binary", (Entity,), {}),
+       BinarySensorDeviceClass=types.SimpleNamespace(MOTION="motion"))
 timers = []
 
 
@@ -148,9 +149,15 @@ class ParserTests(unittest.TestCase):
                 model.code(value)
 
     def test_device_limits(self):
-        for values in ({"pulse":float("nan")}, {"pulse":0}, {"debounce":-1}, {"image":"../../x"}, {"topic":"tele/+/RESULT"}, {"codes":[]}, {"icon":"<img>"}):
+        for values in ({"pulse":float("nan")}, {"pulse":0}, {"debounce":-1}, {"image":"../../x"}, {"topic":"tele/+/RESULT"}, {"codes":[]}, {"icon":"<img>"}, {"motion_duration":float("nan")}, {"motion_duration":0}, {"motion_duration":3601}, {"motion_enabled":"yes"}):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 device(**values)
+
+    def test_motion_is_opt_in_and_ten_seconds_by_default(self):
+        d=device()
+        self.assertFalse(d["motion_enabled"])
+        self.assertEqual(d["motion_duration"],10)
+        self.assertEqual(device(motion_enabled=True,motion_duration=25)["motion_duration"],25)
 
     def test_burst_and_new_press_same_second(self):
         d=model.Debounce()
@@ -272,6 +279,41 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         i.config_changed()
         self.assertGreaterEqual(i._attr_image_last_updated,old)
         self.assertTrue(i.available);self.assertEqual(i.image(),raw)
+
+    async def test_motion_retrigger_is_independent_of_short_pulse(self):
+        self.manager.data["devices"]["a"]=device(motion_enabled=True)
+        pulse=binary.RFImpulse(self.manager,"a");pulse.hass=self.manager.hass
+        motion=binary.RFMotion(self.manager,"a");motion.hass=self.manager.hass
+        pulse.packet({},True);pulse_timer=timers[-1]
+        motion.packet({},True);first_motion_timer=timers[-1]
+        self.assertEqual(pulse_timer["delay"],0.5)
+        self.assertEqual(first_motion_timer["delay"],10)
+        self.assertEqual(motion._attr_device_class,"motion")
+        self.assertNotEqual(pulse._attr_unique_id,motion._attr_unique_id)
+        pulse_timer["callback"](None)
+        self.assertFalse(pulse._attr_is_on);self.assertTrue(motion._attr_is_on)
+        motion.packet({},False)
+        self.assertTrue(first_motion_timer["cancelled"])
+        timers[-1]["callback"](None)
+        self.assertFalse(motion._attr_is_on)
+        motion.packet({},True);await motion.async_will_remove_from_hass()
+        self.assertTrue(timers[-1]["cancelled"])
+
+    def test_motion_duration_can_be_changed_without_changing_id(self):
+        self.manager.data["devices"]["a"]=device(motion_enabled=True,motion_duration=25)
+        motion=binary.RFMotion(self.manager,"a");motion.hass=self.manager.hass
+        motion.packet({},True)
+        self.assertEqual(timers[-1]["delay"],25)
+        self.assertEqual(motion._attr_unique_id,"a_motion")
+
+    def test_motion_entities_are_only_added_when_enabled(self):
+        self.manager.data["devices"]["a"]=device(motion_enabled=True)
+        hass=MagicMock();hass.data={const.DOMAIN:self.manager}
+        entry=MagicMock();entry.entry_id="one"
+        added=MagicMock()
+        entity.setup_entities(hass,entry,added,binary.RFMotion,lambda d:d.get("motion_enabled",False))
+        added.assert_called_once()
+        self.assertEqual(added.call_args.args[0][0]._attr_unique_id,"a_motion")
 
 
 class WebSocketTests(unittest.IsolatedAsyncioTestCase):
